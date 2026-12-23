@@ -1,0 +1,663 @@
+:root {
+  --hud-green: #4dffb8;
+  --hud-cyan: #5ce1ff;
+  --hud-amber: #ffbe3b;
+  --hud-bg: rgba(7, 14, 20, 0.62);
+  --hud-border: rgba(77, 255, 184, 0.35);
+  --text-dim: rgba(210, 245, 232, 0.72);
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body,
+#cesiumContainer {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #061018;
+  font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+  color: #e8fff6;
+}
+
+/* Keep Cesium / Google attribution clearly visible above bottom-left/right safe area */
+.cesium-widget-credits {
+  bottom: 42px !important;
+  left: 12px !important;
+  z-index: 25 !important;
+}
+
+/* Top Bar */
+.topbar {
+  position: fixed;
+  top: 12px;
+  left: 14px;
+  right: 14px;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  pointer-events: none;
+}
+
+.brand,
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 12px;
+  background: var(--hud-bg);
+  border: 1px solid var(--hud-border);
+  border-radius: 8px;
+  backdrop-filter: blur(8px);
+  pointer-events: auto;
+}
+
+.brand-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--hud-green);
+  box-shadow: 0 0 10px var(--hud-green);
+}
+
+.brand-title {
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  font-size: 0.92rem;
+  color: var(--hud-green);
+}
+
+.badge {
+  font-size: 0.7rem;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(92, 225, 255, 0.45);
+  color: var(--hud-cyan);
+  background: rgba(92, 225, 255, 0.12);
+}
+
+.badge.live {
+  border-color: rgba(77, 255, 184, 0.55);
+  color: var(--hud-green);
+  background: rgba(77, 255, 184, 0.12);
+}
+
+.badge.fallback {
+  border-color: rgba(255, 190, 59, 0.6);
+  color: var(--hud-amber);
+  background: rgba(255, 190, 59, 0.12);
+}
+
+.loc-label {
+  font-size: 0.66rem;
+  letter-spacing: 0.1em;
+  color: var(--text-dim);
+}
+
+.search-wrap {
+  position: relative;
+}
+
+.place-search {
+  width: 190px;
+  background: rgba(12, 24, 34, 0.92);
+  color: #e8fff6;
+  border: 1px solid var(--hud-border);
+  border-radius: 6px;
+  padding: 4px 24px 4px 9px;
+  font-size: 0.74rem;
+  outline: none;
+}
+
+.combo-caret {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--hud-green);
+  font-size: 0.7rem;
+  pointer-events: none;
+}
+
+.place-search::placeholder {
+  color: rgba(210, 245, 232, 0.48);
+}
+
+.place-search:focus {
+  border-color: var(--hud-cyan);
+  box-shadow: 0 0 0 2px rgba(92, 225, 255, 0.18);
+}
+
+.search-results {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  width: 280px;
+  max-height: 260px;
+  overflow-y: auto;
+  background: rgba(7, 14, 20, 0.96);
+  border: 1px solid var(--hud-border);
+  border-radius: 8px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  z-index: 60;
+}
+
+.search-item {
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid rgba(77, 255, 184, 0.12);
+  color: #e8fff6;
+  padding: 8px 10px;
+  font-size: 0.74rem;
+  cursor: pointer;
+  display: block;
+}
+
+.search-item:last-child {
+  border-bottom: none;
+}
+
+.search-item:hover {
+  background: rgba(77, 255, 184, 0.14);
+}
+
+.search-item strong {
+  display: block;
+  color: var(--hud-green);
+  font-size: 0.76rem;
+}
+
+.search-item span {
+  display: block;
+  color: var(--text-dim);
+  font-size: 0.68rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.search-status {
+  padding: 8px 10px;
+  font-size: 0.72rem;
+  color: var(--text-dim);
+}
+
+.loc-select,
+.hud-btn {
+  background: rgba(12, 24, 34, 0.9);
+  color: #e8fff6;
+  border: 1px solid var(--hud-border);
+  border-radius: 6px;
+  padding: 4px 10px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.hud-btn:hover,
+.loc-select:hover {
+  border-color: var(--hud-green);
+  background: rgba(20, 44, 52, 0.95);
+}
+
+/* Top Center Aviation Compass Tape — always sits cleanly below the top bar */
+.compass-hud {
+  position: fixed;
+  top: 60px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 29;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.compass-readout {
+  padding: 2px 10px;
+  background: var(--hud-bg);
+  border: 1px solid var(--hud-border);
+  border-radius: 6px;
+  font-size: 0.76rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--hud-green);
+  backdrop-filter: blur(8px);
+}
+
+.compass-readout #compassCardinal {
+  color: var(--hud-cyan);
+  margin-left: 2px;
+}
+
+.compass-viewport {
+  position: relative;
+  width: min(360px, 38vw);
+  height: 30px;
+  overflow: hidden;
+  background: var(--hud-bg);
+  border: 1px solid var(--hud-border);
+  border-radius: 8px;
+  backdrop-filter: blur(8px);
+  -webkit-mask-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    #000 14%,
+    #000 86%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    #000 14%,
+    #000 86%,
+    transparent 100%
+  );
+}
+
+.compass-track {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 100%;
+  will-change: transform;
+}
+
+.compass-tick {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  height: 100%;
+  justify-content: space-between;
+  padding-bottom: 3px;
+}
+
+.compass-tick-line {
+  width: 1px;
+  height: 5px;
+  background: rgba(77, 255, 184, 0.42);
+}
+
+.compass-tick.major .compass-tick-line {
+  width: 1.5px;
+  height: 8px;
+  background: var(--hud-green);
+}
+
+.compass-tick.cardinal .compass-tick-line {
+  width: 2px;
+  height: 9px;
+  background: var(--hud-cyan);
+}
+
+.compass-tick-label {
+  font-size: 0.6rem;
+  font-weight: 600;
+  color: var(--text-dim);
+  line-height: 1;
+}
+
+.compass-tick.major .compass-tick-label {
+  font-size: 0.68rem;
+  font-weight: 800;
+  color: var(--hud-green);
+}
+
+.compass-tick.cardinal .compass-tick-label {
+  font-size: 0.74rem;
+  font-weight: 900;
+  color: var(--hud-cyan);
+}
+
+.compass-caret {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 0;
+  height: 0;
+  border-left: 5px solid transparent;
+  border-right: 5px solid transparent;
+  border-top: 7px solid var(--hud-amber);
+  filter: drop-shadow(0 0 4px rgba(255, 190, 59, 0.7));
+}
+
+@media (max-width: 1680px) {
+  .compass-hud {
+    top: 58px;
+  }
+  .compass-viewport {
+    width: min(380px, 76vw);
+  }
+}
+
+/* API Banner */
+.api-banner {
+  position: fixed;
+  top: 58px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 28;
+  padding: 7px 14px;
+  border-radius: 8px;
+  background: rgba(28, 20, 4, 0.85);
+  border: 1px solid rgba(255, 190, 59, 0.55);
+  color: #ffe2a3;
+  font-size: 0.78rem;
+  backdrop-filter: blur(6px);
+  max-width: min(92vw, 720px);
+  text-align: center;
+}
+
+.api-banner code {
+  background: rgba(255, 255, 255, 0.12);
+  padding: 1px 5px;
+  border-radius: 4px;
+  color: #fff;
+}
+
+.hidden {
+  display: none !important;
+}
+
+/* Center Reticle & Artificial Horizon */
+.reticle-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 15;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.flight-path-marker {
+  position: relative;
+  width: 44px;
+  height: 24px;
+  opacity: 0.75;
+}
+
+.fpm-ring {
+  position: absolute;
+  left: 16px;
+  top: 6px;
+  width: 12px;
+  height: 12px;
+  border: 1.8px solid var(--hud-green);
+  border-radius: 50%;
+  box-shadow: 0 0 6px rgba(77, 255, 184, 0.5);
+}
+
+.fpm-wing {
+  position: absolute;
+  top: 11px;
+  width: 12px;
+  height: 2px;
+  background: var(--hud-green);
+}
+
+.fpm-wing.left {
+  left: 2px;
+}
+
+.fpm-wing.right {
+  right: 2px;
+}
+
+.fpm-tail {
+  position: absolute;
+  left: 21px;
+  top: 0px;
+  width: 2px;
+  height: 6px;
+  background: var(--hud-green);
+}
+
+.horizon-line {
+  position: absolute;
+  width: 220px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  opacity: 0.45;
+  transition: transform 0.04s linear;
+}
+
+.horizon-seg {
+  width: 78px;
+  height: 1.5px;
+  background: var(--hud-green);
+}
+
+.horizon-gap {
+  width: 64px;
+}
+
+.ab-tag {
+  position: absolute;
+  top: calc(50% + 56px);
+  padding: 2px 10px;
+  border: 1px solid var(--hud-amber);
+  border-radius: 4px;
+  color: var(--hud-amber);
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  background: rgba(30, 18, 0, 0.65);
+  box-shadow: 0 0 14px rgba(255, 190, 59, 0.35);
+}
+
+.pullup-tag {
+  position: absolute;
+  top: calc(50% - 76px);
+  padding: 3px 12px;
+  border: 1px solid #ff4747;
+  border-radius: 4px;
+  color: #ff5c5c;
+  font-size: 0.78rem;
+  font-weight: 900;
+  letter-spacing: 0.16em;
+  background: rgba(45, 6, 6, 0.78);
+  box-shadow: 0 0 16px rgba(255, 71, 71, 0.45);
+  animation: pullup-blink 0.55s ease-in-out infinite alternate;
+}
+
+@keyframes pullup-blink {
+  from {
+    opacity: 0.55;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.crash-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle, rgba(255, 75, 25, 0.22) 0%, rgba(10, 4, 4, 0.72) 72%);
+  backdrop-filter: blur(3px);
+}
+
+.crash-card {
+  text-align: center;
+  padding: 26px 34px;
+  background: rgba(18, 10, 10, 0.92);
+  border: 1px solid rgba(255, 86, 64, 0.65);
+  border-radius: 12px;
+  box-shadow: 0 0 40px rgba(255, 70, 35, 0.35);
+  max-width: min(92vw, 380px);
+}
+
+.crash-title {
+  font-size: 1.45rem;
+  font-weight: 900;
+  letter-spacing: 0.14em;
+  color: #ff5947;
+}
+
+.crash-sub {
+  margin-top: 6px;
+  font-size: 0.76rem;
+  letter-spacing: 0.16em;
+  color: #ffbe6b;
+}
+
+.crash-stats {
+  margin-top: 14px;
+  font-size: 0.82rem;
+  color: #f3e5e2;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.6;
+}
+
+.crash-btn {
+  margin-top: 18px;
+  padding: 9px 22px;
+  background: linear-gradient(135deg, #ff5947, #ff8f2b);
+  color: #160a06;
+  border: none;
+  border-radius: 8px;
+  font-size: 0.82rem;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+  cursor: pointer;
+}
+
+.crash-btn:hover {
+  filter: brightness(1.08);
+}
+
+/* Telemetry Panels */
+.hud-panel {
+  position: fixed;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 20;
+  width: 170px;
+  padding: 12px 14px;
+  background: var(--hud-bg);
+  border: 1px solid var(--hud-border);
+  border-radius: 8px;
+  backdrop-filter: blur(6px);
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-left {
+  left: 14px;
+}
+
+.hud-right {
+  right: 14px;
+  text-align: right;
+}
+
+.hud-label {
+  font-size: 0.65rem;
+  letter-spacing: 0.12em;
+  color: var(--text-dim);
+}
+
+.hud-value {
+  font-size: 1.65rem;
+  font-weight: 800;
+  color: var(--hud-green);
+  line-height: 1.15;
+  margin-top: 2px;
+}
+
+.hud-value small {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-dim);
+}
+
+.hud-sub {
+  margin-top: 4px;
+  font-size: 0.72rem;
+  color: var(--hud-cyan);
+}
+
+.throttle-wrap {
+  margin-top: 10px;
+}
+
+.throttle-bar {
+  margin-top: 5px;
+  width: 100%;
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+
+.throttle-fill {
+  height: 100%;
+  width: 65%;
+  background: linear-gradient(90deg, var(--hud-green), var(--hud-cyan));
+  transition: width 0.08s linear;
+}
+
+/* Bottom Controls Guide */
+.controls-bar {
+  position: fixed;
+  bottom: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 26;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px 14px;
+  padding: 5px 14px;
+  background: var(--hud-bg);
+  border: 1px solid var(--hud-border);
+  border-radius: 999px;
+  backdrop-filter: blur(6px);
+  font-size: 0.72rem;
+  color: var(--text-dim);
+  pointer-events: none;
+  max-width: 96vw;
+}
+
+kbd {
+  display: inline-block;
+  padding: 1px 5px;
+  font-family: ui-monospace, SFMono-Regular, monospace;
+  font-size: 0.68rem;
+  color: var(--hud-green);
+  background: rgba(77, 255, 184, 0.12);
+  border: 1px solid rgba(77, 255, 184, 0.35);
+  border-radius: 4px;
+}
+
+@media (max-width: 720px) {
+  .hud-panel {
+    width: 132px;
+    padding: 9px 10px;
+  }
+  .hud-value {
+    font-size: 1.3rem;
+  }
+  .controls-bar {
+    display: none;
+  }
+}

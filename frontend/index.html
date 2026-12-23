@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SkyStrike — 3D Fighter Jet Simulator</title>
+  <link
+    rel="stylesheet"
+    href="https://cesium.com/downloads/cesiumjs/releases/1.124/Build/Cesium/Widgets/widgets.css"
+  />
+  <link rel="stylesheet" href="/styles.css?v=2" />
+</head>
+<body>
+  <div id="cesiumContainer"></div>
+
+  <!-- Top Bar -->
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-dot"></span>
+      <span class="brand-title">SKYSTRIKE</span>
+      <span id="mapModeBadge" class="badge">Loading map...</span>
+    </div>
+
+    <div class="toolbar">
+      <label class="loc-label" for="placeSearch">AIRSPACE</label>
+      <div class="search-wrap">
+        <input
+          id="placeSearch"
+          class="place-search"
+          type="search"
+          placeholder="Search or select..."
+          autocomplete="off"
+          title="Click for presets or type any place in the world"
+        />
+        <span class="combo-caret" aria-hidden="true">▾</span>
+        <div id="searchResults" class="search-results hidden"></div>
+      </div>
+      <button id="mapLayerBtn" class="hud-btn" title="Switch free map layer (M)">MAP: SATELLITE</button>
+      <button id="soundBtn" class="hud-btn" title="Toggle engine, wind & afterburner sound (U)">SFX: ON</button>
+      <button id="cameraBtn" class="hud-btn" title="Cycle camera view (C)">CAM: CHASE</button>
+      <button id="resetBtn" class="hud-btn" title="Reset flight (R)">RESET</button>
+      <button id="pauseBtn" class="hud-btn" title="Pause / Resume (P)">PAUSE</button>
+    </div>
+  </header>
+
+  <!-- Top Center Aviation Compass Tape -->
+  <div class="compass-hud" aria-label="Heading compass">
+    <div class="compass-readout"><span id="compassHeading">190°</span> <span id="compassCardinal">S</span></div>
+    <div class="compass-viewport">
+      <div id="compassTrack" class="compass-track"></div>
+      <div class="compass-caret"></div>
+    </div>
+  </div>
+
+  <!-- Optional status banner (hidden when free satellite loads normally) -->
+  <div id="apiKeyBanner" class="api-banner hidden"></div>
+
+  <!-- Center Reticle & Pitch Horizon -->
+  <div class="reticle-layer" aria-hidden="true">
+    <div class="flight-path-marker">
+      <span class="fpm-wing left"></span>
+      <span class="fpm-ring"></span>
+      <span class="fpm-wing right"></span>
+      <span class="fpm-tail"></span>
+    </div>
+    <div id="horizonLine" class="horizon-line">
+      <span class="horizon-seg"></span>
+      <span class="horizon-gap"></span>
+      <span class="horizon-seg"></span>
+    </div>
+    <div id="afterburnerTag" class="ab-tag hidden">AFTERBURNER</div>
+    <div id="pullUpTag" class="pullup-tag hidden">⚠ PULL UP</div>
+  </div>
+
+  <!-- Crash Overlay -->
+  <div id="crashOverlay" class="crash-overlay hidden" role="alert">
+    <div class="crash-card">
+      <div class="crash-title">AIRCRAFT DESTROYED</div>
+      <div class="crash-sub">GROUND IMPACT DETECTED</div>
+      <div id="crashStats" class="crash-stats"></div>
+      <button id="respawnBtn" class="crash-btn">RESPAWN (R)</button>
+    </div>
+  </div>
+
+  <!-- Left HUD: Speed & Throttle -->
+  <aside class="hud-panel hud-left">
+    <div class="hud-label">AIRSPEED</div>
+    <div class="hud-value"><span id="speedVal">420</span> <small>KTS</small></div>
+    <div class="hud-sub">MACH <span id="machVal">0.64</span></div>
+
+    <div class="throttle-wrap">
+      <div class="hud-label">THROTTLE <span id="throttleVal">65%</span></div>
+      <div class="throttle-bar">
+        <div id="throttleFill" class="throttle-fill"></div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Right HUD: Altitude, Heading, Attitude -->
+  <aside class="hud-panel hud-right">
+    <div class="hud-label">ALTITUDE (MSL)</div>
+    <div class="hud-value"><span id="altVal">420</span> <small>M</small></div>
+    <div class="hud-sub">HDG <span id="hdgVal">165°</span> &nbsp;|&nbsp; V/S <span id="vsVal">0</span></div>
+    <div class="hud-sub">
+      PITCH <span id="pitchVal">0°</span> &nbsp;|&nbsp; ROLL <span id="rollVal">0°</span>
+    </div>
+  </aside>
+
+  <!-- Bottom Controls Guide -->
+  <footer class="controls-bar">
+    <span><kbd>W</kbd>/<kbd>S</kbd> or <kbd>↑</kbd>/<kbd>↓</kbd> Pitch</span>
+    <span><kbd>A</kbd>/<kbd>D</kbd> or <kbd>←</kbd>/<kbd>→</kbd> Roll</span>
+    <span><kbd>Q</kbd>/<kbd>E</kbd> Yaw</span>
+    <span><kbd>Shift</kbd>/<kbd>Ctrl</kbd> Throttle</span>
+    <span><kbd>Space</kbd> Afterburner</span>
+    <span><kbd>M</kbd> Map Layer</span>
+    <span><kbd>C</kbd> Camera</span>
+    <span><kbd>R</kbd> Reset</span>
+  </footer>
+
+  <script src="https://cesium.com/downloads/cesiumjs/releases/1.124/Build/Cesium/Cesium.js"></script>
+  <script src="/app.js?v=6"></script>
+</body>
+</html>

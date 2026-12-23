@@ -1,0 +1,1185 @@
+/* SkyStrike — Fighter Jet Simulator (CesiumJS + Google Photorealistic 3D Tiles) */
+
+const DEG2RAD = Math.PI / 180;
+const RAD2DEG = 180 / Math.PI;
+const MS_TO_KTS = 1.943844;
+
+const ui = {
+  mapModeBadge: document.getElementById("mapModeBadge"),
+  apiKeyBanner: document.getElementById("apiKeyBanner"),
+  placeSearch: document.getElementById("placeSearch"),
+  searchResults: document.getElementById("searchResults"),
+  mapLayerBtn: document.getElementById("mapLayerBtn"),
+  soundBtn: document.getElementById("soundBtn"),
+  cameraBtn: document.getElementById("cameraBtn"),
+  resetBtn: document.getElementById("resetBtn"),
+  pauseBtn: document.getElementById("pauseBtn"),
+  speedVal: document.getElementById("speedVal"),
+  machVal: document.getElementById("machVal"),
+  throttleVal: document.getElementById("throttleVal"),
+  throttleFill: document.getElementById("throttleFill"),
+  altVal: document.getElementById("altVal"),
+  hdgVal: document.getElementById("hdgVal"),
+  vsVal: document.getElementById("vsVal"),
+  pitchVal: document.getElementById("pitchVal"),
+  rollVal: document.getElementById("rollVal"),
+  horizonLine: document.getElementById("horizonLine"),
+  afterburnerTag: document.getElementById("afterburnerTag"),
+  pullUpTag: document.getElementById("pullUpTag"),
+  crashOverlay: document.getElementById("crashOverlay"),
+  crashStats: document.getElementById("crashStats"),
+  respawnBtn: document.getElementById("respawnBtn"),
+  compassTrack: document.getElementById("compassTrack"),
+  compassHeading: document.getElementById("compassHeading"),
+  compassCardinal: document.getElementById("compassCardinal"),
+};
+
+const COMPASS_PX_PER_DEG = 3.2;
+const COMPASS_LABELS = {
+  0: "N",
+  45: "NE",
+  90: "E",
+  135: "SE",
+  180: "S",
+  225: "SW",
+  270: "W",
+  315: "NW",
+};
+const CARDINAL_NAMES = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+
+function initCompassTape() {
+  if (!ui.compassTrack) return;
+  const frag = document.createDocumentFragment();
+  // Cover -360..720 degrees for seamless wrapping across 360°/0°
+  for (let d = -360; d <= 720; d += 5) {
+    const norm = ((d % 360) + 360) % 360;
+    const isCardinal = Object.prototype.hasOwnProperty.call(COMPASS_LABELS, norm);
+    const isMajor = norm % 15 === 0;
+
+    const tick = document.createElement("div");
+    tick.className = "compass-tick";
+    if (isCardinal) tick.classList.add("cardinal");
+    else if (isMajor) tick.classList.add("major");
+    tick.style.left = `${(d + 360) * COMPASS_PX_PER_DEG}px`;
+
+    const line = document.createElement("div");
+    line.className = "compass-tick-line";
+    tick.appendChild(line);
+
+    if (isCardinal || isMajor) {
+      const label = document.createElement("span");
+      label.className = "compass-tick-label";
+      label.textContent = isCardinal ? COMPASS_LABELS[norm] : String(norm).padStart(3, "0");
+      tick.appendChild(label);
+    }
+
+    frag.appendChild(tick);
+  }
+  ui.compassTrack.appendChild(frag);
+}
+
+function getCardinalString(deg) {
+  const idx = Math.round((((deg % 360) + 360) % 360) / 45) % 8;
+  return CARDINAL_NAMES[idx];
+}
+
+const CAMERA_MODES = ["CHASE", "WIDE", "COCKPIT"];
+
+/* Real-time procedural Web Audio sound engine (engine + wind + afterburner + crash) */
+const soundEngine = {
+  ctx: null,
+  ready: false,
+  muted: false,
+  masterGain: null,
+  noiseBuffer: null,
+  turbineOsc: null,
+  turbineHarm: null,
+  turbineGain: null,
+  exhaustFilter: null,
+  exhaustGain: null,
+  windFilter: null,
+  windGain: null,
+  abFilter: null,
+  abGain: null,
+
+  init() {
+    if (this.ready) return;
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+
+    const ctx = new AudioCtx();
+    this.ctx = ctx;
+
+    const master = ctx.createGain();
+    master.gain.value = this.muted ? 0 : 0.42;
+    master.connect(ctx.destination);
+    this.masterGain = master;
+
+    // Create looping 2-second noise buffer (slightly warm pink-ish tilt)
+    const sampleRate = ctx.sampleRate;
+    const length = sampleRate * 2;
+    const buf = ctx.createBuffer(1, length, sampleRate);
+    const data = buf.getChannelData(0);
+    let b0 = 0, b1 = 0, b2 = 0;
+    for (let i = 0; i < length; i++) {
+      const white = Math.random() * 2 - 1;
+      b0 = 0.997 * b0 + white * 0.029;
+      b1 = 0.985 * b1 + white * 0.032;
+      b2 = 0.950 * b2 + white * 0.048;
+      data[i] = Math.max(-1, Math.min(1, (b0 + b1 + b2 + white * 0.25) * 1.4));
+    }
+    this.noiseBuffer = buf;
+
+    const makeLoopNoise = () => {
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+      src.start();
+      return src;
+    };
+
+    // 1. Jet turbine whine (dual oscillators for rich spool sound)
+    const turbineOsc = ctx.createOscillator();
+    turbineOsc.type = "sine";
+    turbineOsc.frequency.value = 210;
+    const turbineHarm = ctx.createOscillator();
+    turbineHarm.type = "triangle";
+    turbineHarm.frequency.value = 420;
+    const turbineFilter = ctx.createBiquadFilter();
+    turbineFilter.type = "bandpass";
+    turbineFilter.frequency.value = 520;
+    turbineFilter.Q.value = 1.6;
+    const turbineGain = ctx.createGain();
+    turbineGain.gain.value = 0.0;
+    turbineOsc.connect(turbineFilter);
+    turbineHarm.connect(turbineFilter);
+    turbineFilter.connect(turbineGain);
+    turbineGain.connect(master);
+    turbineOsc.start();
+    turbineHarm.start();
+
+    // 2. Jet exhaust rumble
+    const exhaustSrc = makeLoopNoise();
+    const exhaustFilter = ctx.createBiquadFilter();
+    exhaustFilter.type = "lowpass";
+    exhaustFilter.frequency.value = 240;
+    exhaustFilter.Q.value = 0.9;
+    const exhaustGain = ctx.createGain();
+    exhaustGain.gain.value = 0.0;
+    exhaustSrc.connect(exhaustFilter);
+    exhaustFilter.connect(exhaustGain);
+    exhaustGain.connect(master);
+
+    // 3. Airflow / wind rush
+    const windSrc = makeLoopNoise();
+    const windFilter = ctx.createBiquadFilter();
+    windFilter.type = "bandpass";
+    windFilter.frequency.value = 850;
+    windFilter.Q.value = 0.7;
+    const windGain = ctx.createGain();
+    windGain.gain.value = 0.0;
+    windSrc.connect(windFilter);
+    windFilter.connect(windGain);
+    windGain.connect(master);
+
+    // 4. Afterburner thunderous roar
+    const abSrc = makeLoopNoise();
+    const abFilter = ctx.createBiquadFilter();
+    abFilter.type = "lowpass";
+    abFilter.frequency.value = 420;
+    abFilter.Q.value = 1.4;
+    const abGain = ctx.createGain();
+    abGain.gain.value = 0.0;
+    abSrc.connect(abFilter);
+    abFilter.connect(abGain);
+    abGain.connect(master);
+
+    this.turbineOsc = turbineOsc;
+    this.turbineHarm = turbineHarm;
+    this.turbineGain = turbineGain;
+    this.exhaustFilter = exhaustFilter;
+    this.exhaustGain = exhaustGain;
+    this.windFilter = windFilter;
+    this.windGain = windGain;
+    this.abFilter = abFilter;
+    this.abGain = abGain;
+    this.ready = true;
+  },
+
+  unlock() {
+    if (!this.ready) this.init();
+    if (this.ctx && this.ctx.state === "suspended") {
+      this.ctx.resume().catch(() => { });
+    }
+  },
+
+  toggleMute() {
+    this.unlock();
+    this.muted = !this.muted;
+    if (this.masterGain && this.ctx) {
+      this.masterGain.gain.setTargetAtTime(this.muted ? 0 : 0.42, this.ctx.currentTime, 0.06);
+    }
+    if (ui.soundBtn) {
+      ui.soundBtn.textContent = this.muted ? "SFX: OFF" : "SFX: ON";
+    }
+  },
+
+  update() {
+    if (!this.ready || !this.ctx || this.ctx.state !== "running") return;
+    const now = this.ctx.currentTime;
+
+    if (state.paused || state.crashed || this.muted) {
+      this.turbineGain.gain.setTargetAtTime(0, now, 0.12);
+      this.exhaustGain.gain.setTargetAtTime(0, now, 0.12);
+      this.windGain.gain.setTargetAtTime(0, now, 0.12);
+      this.abGain.gain.setTargetAtTime(0, now, 0.08);
+      return;
+    }
+
+    const thr = Cesium.Math.clamp(state.throttle, 0.15, 1.0);
+    const speedNorm = Cesium.Math.clamp(state.speedMs / 500, 0, 1.2);
+    const isCockpit = CAMERA_MODES[state.cameraModeIndex] === "COCKPIT";
+
+    // Turbine pitch & volume
+    const baseFreq = 180 + thr * 280 + (state.afterburner ? 95 : 0);
+    this.turbineOsc.frequency.setTargetAtTime(baseFreq, now, 0.08);
+    this.turbineHarm.frequency.setTargetAtTime(baseFreq * 2.02, now, 0.08);
+    this.turbineGain.gain.setTargetAtTime((0.06 + thr * 0.11) * (isCockpit ? 0.65 : 1.0), now, 0.08);
+
+    // Exhaust rumble
+    this.exhaustFilter.frequency.setTargetAtTime(160 + thr * 340 + speedNorm * 140, now, 0.08);
+    this.exhaustGain.gain.setTargetAtTime((0.12 + thr * 0.24) * (isCockpit ? 0.72 : 1.0), now, 0.08);
+
+    // Wind rush (stronger with speed and inside cockpit)
+    this.windFilter.frequency.setTargetAtTime(480 + speedNorm * 1250, now, 0.1);
+    this.windGain.gain.setTargetAtTime(
+      Math.min(0.42, (0.04 + speedNorm * 0.26) * (isCockpit ? 1.35 : 0.9)),
+      now,
+      0.1
+    );
+
+    // Afterburner roar
+    const abTarget = state.afterburner ? 0.58 : 0.0;
+    this.abFilter.frequency.setTargetAtTime(state.afterburner ? 640 : 220, now, 0.07);
+    this.abGain.gain.setTargetAtTime(abTarget, now, 0.06);
+  },
+
+  playExplosion() {
+    this.unlock();
+    if (!this.ready || this.muted || !this.ctx || !this.noiseBuffer) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+
+    // Low sub-bass thump
+    const boom = ctx.createOscillator();
+    boom.type = "sine";
+    boom.frequency.setValueAtTime(120, now);
+    boom.frequency.exponentialRampToValueAtTime(28, now + 0.65);
+    const boomGain = ctx.createGain();
+    boomGain.gain.setValueAtTime(0.8, now);
+    boomGain.gain.exponentialRampToValueAtTime(0.001, now + 0.9);
+    boom.connect(boomGain);
+    boomGain.connect(this.masterGain);
+    boom.start(now);
+    boom.stop(now + 0.95);
+
+    // Filtered noise blast
+    const blast = ctx.createBufferSource();
+    blast.buffer = this.noiseBuffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.setValueAtTime(1400, now);
+    filter.frequency.exponentialRampToValueAtTime(110, now + 1.8);
+    const blastGain = ctx.createGain();
+    blastGain.gain.setValueAtTime(0.95, now);
+    blastGain.gain.exponentialRampToValueAtTime(0.001, now + 2.1);
+    blast.connect(filter);
+    filter.connect(blastGain);
+    blastGain.connect(this.masterGain);
+    blast.start(now);
+    blast.stop(now + 2.2);
+  },
+};
+
+window.addEventListener("pointerdown", () => soundEngine.unlock(), { once: false });
+const FREE_LAYERS = [
+  {
+    id: "esri-sat",
+    label: "SATELLITE",
+    badge: "Esri Satellite (Free)",
+    url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+    credit: "Tiles © Esri — Source: Esri, Maxar, Earthstar Geographics",
+    maxLevel: 19,
+  },
+  {
+    id: "eox-sat",
+    label: "SENTINEL-2",
+    badge: "Sentinel-2 Cloudless (Free)",
+    url: "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2020_3857/default/g/{z}/{y}/{x}.jpg",
+    credit: "Sentinel-2 cloudless by EOX IT Services GmbH",
+    maxLevel: 15,
+  },
+  {
+    id: "osm",
+    label: "STREET",
+    badge: "OpenStreetMap (Free)",
+    url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+    credit: "© OpenStreetMap contributors",
+    maxLevel: 19,
+  },
+];
+
+let activeLayerIndex = 0;
+let activeImageryLayer = null;
+let googleTileset = null;
+
+const keys = new Set();
+function isTypingInInput() {
+  const el = document.activeElement;
+  return el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable);
+}
+
+window.addEventListener("keydown", (e) => {
+  if (isTypingInInput()) {
+    if (e.code === "Escape") {
+      ui.placeSearch.blur();
+      hideSearchResults();
+    }
+    return;
+  }
+
+  const code = e.code;
+  if (
+    ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(code)
+  ) {
+    e.preventDefault();
+  }
+  keys.add(code);
+
+  if (e.repeat) return;
+  soundEngine.unlock();
+  if (code === "KeyM") cycleMapLayer();
+  if (code === "KeyU") soundEngine.toggleMute();
+  if (code === "KeyC") cycleCamera();
+  if (code === "KeyR") resetFlight();
+  if (code === "KeyP") togglePause();
+});
+window.addEventListener("keyup", (e) => keys.delete(e.code));
+
+let viewer = null;
+let config = null;
+let activeLocation = null;
+let jetModel = null;
+let modelYawFix = Cesium.Matrix4.IDENTITY;
+let afterburnerPrims = [];
+let jetParts = [];
+let customModelEntity = null;
+
+// Spring-damped camera state so the PLANE visibly banks, pitches & moves instead of the world!
+const camState = {
+  headingDeg: 190,
+  pitchDeg: 0,
+  rollDeg: 0,
+  dist: 31,
+  height: 7.4,
+  initialized: false,
+};
+
+const state = {
+  position: null, // Cesium.Cartesian3
+  headingDeg: 165, // compass heading (0 = N, 90 = E)
+  pitchDeg: 0,
+  rollDeg: 0,
+  throttle: 0.65,
+  speedMs: 215, // ~418 knots
+  verticalSpeedMs: 0,
+  afterburner: false,
+  paused: false,
+  crashed: false,
+  crashTime: 0,
+  crashPos: null,
+  groundAlt: 0,
+  cameraModeIndex: 0,
+  lastTimestamp: performance.now(),
+};
+
+let explosionEntity = null;
+let smokeEntity = null;
+
+function setBadge(text, modeClass) {
+  ui.mapModeBadge.textContent = text;
+  ui.mapModeBadge.className = `badge ${modeClass}`;
+}
+
+function getCesiumHeadingRad(compassDeg) {
+  // Cesium HPR heading: 0 = East, +PI/2 = South, -PI/2 = North
+  return (compassDeg - 90) * DEG2RAD;
+}
+
+function clearCrashEffects() {
+  if (explosionEntity && viewer) {
+    viewer.entities.remove(explosionEntity);
+    explosionEntity = null;
+  }
+  if (smokeEntity && viewer) {
+    viewer.entities.remove(smokeEntity);
+    smokeEntity = null;
+  }
+  if (ui.crashOverlay) ui.crashOverlay.classList.add("hidden");
+  if (ui.pullUpTag) ui.pullUpTag.classList.add("hidden");
+}
+
+function setAircraftFromLocation(loc) {
+  clearCrashEffects();
+  activeLocation = loc;
+  state.position = Cesium.Cartesian3.fromDegrees(loc.lon, loc.lat, loc.alt);
+  state.headingDeg = loc.heading ?? 0;
+  state.pitchDeg = 0;
+  state.rollDeg = 0;
+  state.throttle = 0.65;
+  state.speedMs = 215;
+  state.verticalSpeedMs = 0;
+  state.afterburner = false;
+  state.crashed = false;
+  state.crashTime = 0;
+  state.crashPos = null;
+  camState.headingDeg = state.headingDeg;
+  camState.pitchDeg = 0;
+  camState.rollDeg = 0;
+  camState.dist = 31;
+  camState.height = 7.4;
+  camState.initialized = true;
+  updateJetTransform();
+  updateCamera();
+}
+
+function triggerCrash(impactSpeedMs, impactVsMs, carto) {
+  if (state.crashed) return;
+  state.crashed = true;
+  state.crashTime = performance.now();
+  state.crashPos = Cesium.Cartesian3.fromRadians(
+    carto.longitude,
+    carto.latitude,
+    Math.max(state.groundAlt, carto.height)
+  );
+  state.speedMs = 0;
+  state.afterburner = false;
+  soundEngine.playExplosion();
+
+  if (jetModel) jetModel.show = false;
+  if (customModelEntity) customModelEntity.show = false;
+  if (ui.pullUpTag) ui.pullUpTag.classList.add("hidden");
+
+  // Expanding fireball + smoke puff at impact site
+  const crashStart = state.crashTime;
+  const fireballPos = state.crashPos;
+  explosionEntity = viewer.entities.add({
+    position: fireballPos,
+    ellipsoid: {
+      radii: new Cesium.CallbackProperty(() => {
+        const t = Math.min((performance.now() - crashStart) / 1000, 1.8);
+        const r = 6 + t * 48;
+        return new Cesium.Cartesian3(r, r, r * 0.85);
+      }, false),
+      material: new Cesium.ColorMaterialProperty(
+        new Cesium.CallbackProperty(() => {
+          const t = Math.min((performance.now() - crashStart) / 1000, 1.8);
+          const alpha = Math.max(0, 0.95 - t * 0.55);
+          const g = Math.max(0.15, 0.72 - t * 0.42);
+          return new Cesium.Color(1.0, g, 0.08, alpha);
+        }, false)
+      ),
+    },
+  });
+
+  smokeEntity = viewer.entities.add({
+    position: fireballPos,
+    ellipsoid: {
+      radii: new Cesium.CallbackProperty(() => {
+        const t = Math.min((performance.now() - crashStart) / 1000, 3.0);
+        const r = 10 + t * 34;
+        return new Cesium.Cartesian3(r, r, r * 1.15);
+      }, false),
+      material: new Cesium.ColorMaterialProperty(
+        new Cesium.CallbackProperty(() => {
+          const t = Math.min((performance.now() - crashStart) / 1000, 3.0);
+          const alpha = Math.max(0, 0.75 - t * 0.22);
+          return new Cesium.Color(0.16, 0.14, 0.13, alpha);
+        }, false)
+      ),
+    },
+  });
+
+  const kts = Math.round(impactSpeedMs * MS_TO_KTS);
+  const vs = Math.round(impactVsMs);
+  const lat = Cesium.Math.toDegrees(carto.latitude).toFixed(4);
+  const lon = Cesium.Math.toDegrees(carto.longitude).toFixed(4);
+  ui.crashStats.innerHTML =
+    `Impact Speed: <strong>${kts} KTS</strong><br>` +
+    `Descent Rate: <strong>${vs} m/s</strong><br>` +
+    `Coords: <strong>${lat}, ${lon}</strong>`;
+  ui.crashOverlay.classList.remove("hidden");
+}
+
+function resetFlight() {
+  if (activeLocation) setAircraftFromLocation(activeLocation);
+}
+
+function cycleCamera() {
+  state.cameraModeIndex = (state.cameraModeIndex + 1) % CAMERA_MODES.length;
+  ui.cameraBtn.textContent = `CAM: ${CAMERA_MODES[state.cameraModeIndex]}`;
+}
+
+function togglePause() {
+  state.paused = !state.paused;
+  ui.pauseBtn.textContent = state.paused ? "RESUME" : "PAUSE";
+  state.lastTimestamp = performance.now();
+}
+
+function applyFreeLayer(index) {
+  activeLayerIndex = index % FREE_LAYERS.length;
+  const spec = FREE_LAYERS[activeLayerIndex];
+
+  if (googleTileset) {
+    googleTileset.show = false;
+  }
+  viewer.scene.globe.show = true;
+
+  if (activeImageryLayer) {
+    viewer.imageryLayers.remove(activeImageryLayer, true);
+    activeImageryLayer = null;
+  }
+
+  const provider = new Cesium.UrlTemplateImageryProvider({
+    url: spec.url,
+    credit: spec.credit,
+    maximumLevel: spec.maxLevel,
+  });
+  activeImageryLayer = viewer.imageryLayers.addImageryProvider(provider);
+  ui.mapLayerBtn.textContent = `MAP: ${spec.label}`;
+  setBadge(spec.badge, "live");
+}
+
+function cycleMapLayer() {
+  if (!viewer) return;
+  applyFreeLayer(activeLayerIndex + 1);
+}
+
+ui.mapLayerBtn.addEventListener("click", cycleMapLayer);
+if (ui.soundBtn) ui.soundBtn.addEventListener("click", () => soundEngine.toggleMute());
+ui.cameraBtn.addEventListener("click", cycleCamera);
+ui.resetBtn.addEventListener("click", resetFlight);
+ui.pauseBtn.addEventListener("click", togglePause);
+if (ui.respawnBtn) ui.respawnBtn.addEventListener("click", resetFlight);
+let searchTimer = null;
+let lastSearchResults = [];
+
+function hideSearchResults() {
+  if (ui.searchResults) ui.searchResults.classList.add("hidden");
+}
+
+function showSearchStatus(text) {
+  ui.searchResults.innerHTML = "";
+  const div = document.createElement("div");
+  div.className = "search-status";
+  div.textContent = text;
+  ui.searchResults.appendChild(div);
+  ui.searchResults.classList.remove("hidden");
+}
+
+function jumpToSearchResult(place) {
+  setAircraftFromLocation(place);
+  ui.placeSearch.value = place.name;
+  hideSearchResults();
+  ui.placeSearch.blur();
+  keys.clear();
+}
+
+function renderDropdownItems(items, sectionLabel) {
+  ui.searchResults.innerHTML = "";
+  if (sectionLabel) {
+    const hdr = document.createElement("div");
+    hdr.className = "search-status";
+    hdr.textContent = sectionLabel;
+    ui.searchResults.appendChild(hdr);
+  }
+  for (const place of items) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "search-item";
+    const title = document.createElement("strong");
+    title.textContent = place.name;
+    btn.appendChild(title);
+    if (place.displayName) {
+      const sub = document.createElement("span");
+      sub.textContent = place.displayName;
+      btn.appendChild(sub);
+    }
+    btn.addEventListener("click", () => jumpToSearchResult(place));
+    ui.searchResults.appendChild(btn);
+  }
+  ui.searchResults.classList.remove("hidden");
+}
+
+function showPresetsList() {
+  if (!config || !config.locations) return;
+  lastSearchResults = config.locations;
+  renderDropdownItems(config.locations, "PRESET AIRSPACES (or type to search any place)");
+}
+
+async function runPlaceSearch(query, jumpFirst = false) {
+  const trimmed = query.trim();
+  if (trimmed.length < 2) {
+    showPresetsList();
+    return;
+  }
+  showSearchStatus("Searching...");
+  try {
+    const res = await fetch(`/api/search?q=${encodeURIComponent(trimmed)}`);
+    const data = await res.json();
+    const remote = data.results || [];
+    const localMatches = (config.locations || []).filter((l) =>
+      l.name.toLowerCase().includes(trimmed.toLowerCase())
+    );
+    const merged = [...localMatches];
+    for (const r of remote) {
+      if (!merged.some((m) => m.name.toLowerCase() === r.name.toLowerCase())) {
+        merged.push(r);
+      }
+    }
+    lastSearchResults = merged;
+    if (lastSearchResults.length === 0) {
+      showSearchStatus("No places found.");
+      return;
+    }
+    if (jumpFirst) {
+      jumpToSearchResult(lastSearchResults[0]);
+      return;
+    }
+    renderDropdownItems(lastSearchResults, null);
+  } catch (err) {
+    console.error("Search failed:", err);
+    showSearchStatus("Search error. Check connection.");
+  }
+}
+
+ui.placeSearch.addEventListener("focus", () => {
+  ui.placeSearch.select();
+  showPresetsList();
+});
+
+ui.placeSearch.addEventListener("input", () => {
+  clearTimeout(searchTimer);
+  const q = ui.placeSearch.value;
+  if (q.trim().length < 2) {
+    showPresetsList();
+    return;
+  }
+  searchTimer = setTimeout(() => runPlaceSearch(q, false), 300);
+});
+
+ui.placeSearch.addEventListener("keydown", (e) => {
+  if (e.code === "Enter") {
+    e.preventDefault();
+    clearTimeout(searchTimer);
+    runPlaceSearch(ui.placeSearch.value, true);
+  }
+});
+
+document.addEventListener("click", (e) => {
+  if (!e.target.closest(".search-wrap")) {
+    hideSearchResults();
+  }
+});
+
+async function loadJetGlb(url) {
+  try {
+    const versionedUrl = `${url}?v=3`;
+    const isUserGltf = url.includes("model.gltf");
+    // Blockbench exports face -Z, so rotate 180° around up (Z) to point nose forward (+X)
+    modelYawFix = isUserGltf
+      ? Cesium.Matrix4.fromRotationTranslation(Cesium.Matrix3.fromRotationZ(Math.PI))
+      : Cesium.Matrix4.IDENTITY;
+    jetModel = await Cesium.Model.fromGltfAsync({
+      url: versionedUrl,
+      modelMatrix: Cesium.Matrix4.IDENTITY,
+      scale: isUserGltf ? 3.8 : 1.0,
+      minimumPixelSize: 64,
+      maximumScale: 60,
+      forwardAxis: Cesium.Axis.Z,
+      upAxis: Cesium.Axis.Y,
+      shadows: Cesium.ShadowMode.DISABLED,
+      imageBasedLighting: new Cesium.ImageBasedLighting({
+        imageBasedLightingFactor: new Cesium.Cartesian2(1.25, 1.0),
+      }),
+    });
+    viewer.scene.primitives.add(jetModel);
+
+    // Auto-normalize user model scale once loaded so it fits the chase camera cleanly
+    jetModel.readyEvent.addEventListener(() => {
+      try {
+        const radius = jetModel.boundingSphere?.radius || 0;
+        if (radius > 0.1 && isUserGltf) {
+          const targetRadius = 9.5;
+          const adjusted = (jetModel.scale || 1.0) * (targetRadius / radius);
+          jetModel.scale = Cesium.Math.clamp(adjusted, 0.25, 25);
+        }
+        console.log("Loaded plane model:", versionedUrl, "radius:", radius.toFixed(2), "scale:", jetModel.scale.toFixed(2));
+      } catch (e) {
+        console.warn("Could not auto-scale model:", e);
+      }
+    });
+
+    if (!isUserGltf) {
+      createAfterburnerPrimitives();
+    }
+  } catch (err) {
+    console.error("Failed to load plane model, falling back to procedural jet:", err);
+    createProceduralJet();
+  }
+}
+
+function createAfterburnerPrimitives() {
+  // Twin synchronous Cesium.Primitives so flames update at 60 FPS with ZERO flicker
+  for (const side of [-0.68, 0.68]) {
+    const geom = new Cesium.CylinderGeometry({
+      length: 5.5,
+      topRadius: 0.04,
+      bottomRadius: 0.44,
+      slices: 16,
+    });
+    const inst = new Cesium.GeometryInstance({
+      geometry: geom,
+      attributes: {
+        color: Cesium.ColorGeometryInstanceAttribute.fromColor(
+          Cesium.Color.fromCssColorString("#36b6ff").withAlpha(0.88)
+        ),
+      },
+    });
+    const prim = new Cesium.Primitive({
+      geometryInstances: inst,
+      appearance: new Cesium.PerInstanceColorAppearance({
+        translucent: true,
+        flat: true,
+      }),
+      asynchronous: false,
+      show: false,
+    });
+    viewer.scene.primitives.add(prim);
+    afterburnerPrims.push({ prim, side });
+  }
+}
+
+function createProceduralJet() {
+  // CallbackProperty-based fallback so Cesium updates transforms smoothly every frame
+  const bodyColor = Cesium.Color.fromCssColorString("#3b4956");
+  const getPos = () => state.position;
+  const getOri = () =>
+    Cesium.Transforms.headingPitchRollQuaternion(
+      state.position,
+      new Cesium.HeadingPitchRoll(
+        getCesiumHeadingRad(state.headingDeg),
+        state.pitchDeg * DEG2RAD,
+        state.rollDeg * DEG2RAD
+      )
+    );
+  customModelEntity = viewer.entities.add({
+    position: new Cesium.CallbackProperty(getPos, false),
+    orientation: new Cesium.CallbackProperty(getOri, false),
+    box: { dimensions: new Cesium.Cartesian3(14, 2.6, 1.6), material: bodyColor },
+  });
+}
+
+function updateJetTransform() {
+  if (!state.position) return;
+
+  const hpr = new Cesium.HeadingPitchRoll(
+    getCesiumHeadingRad(state.headingDeg),
+    state.pitchDeg * DEG2RAD,
+    state.rollDeg * DEG2RAD
+  );
+  const aircraftFrame = Cesium.Transforms.headingPitchRollToFixedFrame(
+    state.position,
+    hpr
+  );
+
+  const visibleModel =
+    !state.crashed && CAMERA_MODES[state.cameraModeIndex] !== "COCKPIT";
+
+  if (jetModel) {
+    jetModel.modelMatrix = Cesium.Matrix4.multiply(
+      aircraftFrame,
+      modelYawFix,
+      new Cesium.Matrix4()
+    );
+    jetModel.show = visibleModel;
+  }
+  if (customModelEntity) {
+    customModelEntity.show = visibleModel;
+  }
+
+  // Update twin flickering afterburner flame cones synchronously
+  const showFlames = visibleModel && (state.afterburner || state.throttle > 0.78);
+  const pulse = 0.88 + Math.random() * 0.28;
+  const flameScaleZ = state.afterburner ? 1.55 * pulse : 0.62 * pulse;
+  const flameBackX = state.afterburner ? -13.0 : -10.8;
+  for (const { prim, side } of afterburnerPrims) {
+    prim.show = showFlames;
+    if (!showFlames) continue;
+    const localRot = Cesium.Matrix3.fromRotationY(-Math.PI / 2);
+    const localScale = Cesium.Matrix3.fromScale(
+      new Cesium.Cartesian3(state.afterburner ? 1.15 : 0.78, state.afterburner ? 1.15 : 0.78, flameScaleZ)
+    );
+    const rs = Cesium.Matrix3.multiply(localRot, localScale, new Cesium.Matrix3());
+    const localMat = Cesium.Matrix4.fromRotationTranslation(
+      rs,
+      new Cesium.Cartesian3(flameBackX, -side, -0.02),
+      new Cesium.Matrix4()
+    );
+    prim.modelMatrix = Cesium.Matrix4.multiply(
+      aircraftFrame,
+      localMat,
+      new Cesium.Matrix4()
+    );
+  }
+}
+
+function shortestAngleDiffDeg(target, current) {
+  let diff = ((target - current + 540) % 360) - 180;
+  if (diff < -180) diff += 360;
+  return diff;
+}
+
+function updateCamera(dt = 0.016) {
+  if (!viewer || !state.position) return;
+
+  if (state.crashed && state.crashPos) {
+    const elapsed = (performance.now() - state.crashTime) / 1000;
+    const shake = elapsed < 0.7 ? (1 - elapsed / 0.7) * 6 : 0;
+    const sx = (Math.random() - 0.5) * shake;
+    const sy = (Math.random() - 0.5) * shake;
+    const carto = Cesium.Cartographic.fromCartesian(state.crashPos);
+    const orbitLon = carto.longitude + Math.sin(elapsed * 0.45) * 0.0014;
+    const orbitLat = carto.latitude - Math.cos(elapsed * 0.45) * 0.0014;
+    const camPos = Cesium.Cartesian3.fromRadians(
+      orbitLon,
+      orbitLat,
+      carto.height + 95 + sx
+    );
+    const target = Cesium.Cartesian3.clone(state.crashPos);
+    target.x += sy;
+    const direction = Cesium.Cartesian3.normalize(
+      Cesium.Cartesian3.subtract(target, camPos, new Cesium.Cartesian3()),
+      new Cesium.Cartesian3()
+    );
+    const up = Cesium.Cartesian3.normalize(camPos, new Cesium.Cartesian3());
+    viewer.camera.setView({ destination: camPos, orientation: { direction, up } });
+    return;
+  }
+
+  const mode = CAMERA_MODES[state.cameraModeIndex];
+  const stepDt = Math.min(Math.max(dt, 0.001), 0.05);
+
+  if (mode === "COCKPIT") {
+    const hpr = new Cesium.HeadingPitchRoll(
+      getCesiumHeadingRad(state.headingDeg),
+      state.pitchDeg * DEG2RAD,
+      state.rollDeg * DEG2RAD
+    );
+    const frame = Cesium.Transforms.headingPitchRollToFixedFrame(state.position, hpr);
+    const camPos = Cesium.Matrix4.multiplyByPoint(
+      frame,
+      new Cesium.Cartesian3(4.9, 0, 1.48),
+      new Cesium.Cartesian3()
+    );
+    const targetPos = Cesium.Matrix4.multiplyByPoint(
+      frame,
+      new Cesium.Cartesian3(240, 0, 1.0),
+      new Cesium.Cartesian3()
+    );
+    const direction = Cesium.Cartesian3.normalize(
+      Cesium.Cartesian3.subtract(targetPos, camPos, new Cesium.Cartesian3()),
+      new Cesium.Cartesian3()
+    );
+    const up = Cesium.Cartesian3.normalize(
+      Cesium.Matrix4.multiplyByPointAsVector(frame, new Cesium.Cartesian3(0, 0, 1), new Cesium.Cartesian3()),
+      new Cesium.Cartesian3()
+    );
+    viewer.camera.setView({ destination: camPos, orientation: { direction, up } });
+    return;
+  }
+
+  // Spring-damped chase camera: world stays grounded while YOUR JET banks, pitches & accelerates!
+  if (!camState.initialized) {
+    camState.headingDeg = state.headingDeg;
+    camState.pitchDeg = state.pitchDeg * 0.65;
+    camState.rollDeg = state.rollDeg * 0.22;
+    camState.initialized = true;
+  }
+
+  const turnSmooth = 1 - Math.exp(-5.0 * stepDt);
+  const pitchSmooth = 1 - Math.exp(-4.8 * stepDt);
+  const rollSmooth = 1 - Math.exp(-6.5 * stepDt);
+  const distSmooth = 1 - Math.exp(-4.0 * stepDt);
+
+  camState.headingDeg =
+    (camState.headingDeg + shortestAngleDiffDeg(state.headingDeg, camState.headingDeg) * turnSmooth + 360) % 360;
+  camState.pitchDeg += (state.pitchDeg * 0.68 - camState.pitchDeg) * pitchSmooth;
+  // Subtle 20% roll coupling so the plane DRAMATICALLY banks relative to the horizon!
+  camState.rollDeg += (state.rollDeg * 0.20 - camState.rollDeg) * rollSmooth;
+
+  const targetDist = mode === "WIDE"
+    ? (state.afterburner ? 64 : 54)
+    : (state.afterburner ? 39 : 31);
+  const targetHeight = mode === "WIDE" ? 13.5 : 7.6;
+  camState.dist += (targetDist - camState.dist) * distSmooth;
+  camState.height += (targetHeight - camState.height) * distSmooth;
+
+  const camHpr = new Cesium.HeadingPitchRoll(
+    getCesiumHeadingRad(camState.headingDeg),
+    camState.pitchDeg * DEG2RAD,
+    camState.rollDeg * DEG2RAD
+  );
+  const camFrame = Cesium.Transforms.headingPitchRollToFixedFrame(state.position, camHpr);
+
+  const camPos = Cesium.Matrix4.multiplyByPoint(
+    camFrame,
+    new Cesium.Cartesian3(-camState.dist, 0, camState.height),
+    new Cesium.Cartesian3()
+  );
+  const targetPos = Cesium.Matrix4.multiplyByPoint(
+    camFrame,
+    new Cesium.Cartesian3(24, 0, -0.4),
+    new Cesium.Cartesian3()
+  );
+  const direction = Cesium.Cartesian3.normalize(
+    Cesium.Cartesian3.subtract(targetPos, camPos, new Cesium.Cartesian3()),
+    new Cesium.Cartesian3()
+  );
+  const up = Cesium.Cartesian3.normalize(
+    Cesium.Matrix4.multiplyByPointAsVector(camFrame, new Cesium.Cartesian3(0, 0, 1), new Cesium.Cartesian3()),
+    new Cesium.Cartesian3()
+  );
+
+  viewer.camera.setView({
+    destination: camPos,
+    orientation: { direction, up },
+  });
+}
+
+function stepPhysics(dt) {
+  // Read flight controls
+  const pitchInput =
+    (keys.has("KeyS") || keys.has("ArrowDown") ? 1 : 0) -
+    (keys.has("KeyW") || keys.has("ArrowUp") ? 1 : 0);
+  const rollInput =
+    (keys.has("KeyD") || keys.has("ArrowRight") ? 1 : 0) -
+    (keys.has("KeyA") || keys.has("ArrowLeft") ? 1 : 0);
+  const yawInput = (keys.has("KeyE") ? 1 : 0) - (keys.has("KeyQ") ? 1 : 0);
+
+  if (keys.has("ShiftLeft") || keys.has("ShiftRight")) {
+    state.throttle = Math.min(1, state.throttle + 0.5 * dt);
+  }
+  if (keys.has("ControlLeft") || keys.has("ControlRight")) {
+    state.throttle = Math.max(0.15, state.throttle - 0.5 * dt);
+  }
+  state.afterburner = keys.has("Space");
+
+  // Attitude rates (deg/s)
+  const pitchRate = 42;
+  const rollRate = 78;
+  const yawRate = 32;
+
+  state.pitchDeg = Cesium.Math.clamp(
+    state.pitchDeg + pitchInput * pitchRate * dt,
+    -75,
+    75
+  );
+  state.rollDeg = Cesium.Math.clamp(
+    state.rollDeg + rollInput * rollRate * dt,
+    -82,
+    82
+  );
+
+  // Subtle self-leveling when no roll/pitch input is pressed
+  if (rollInput === 0) {
+    state.rollDeg *= Math.pow(0.45, dt);
+  }
+  if (pitchInput === 0) {
+    state.pitchDeg *= Math.pow(0.85, dt);
+  }
+
+  // Natural bank-to-turn heading change
+  const bankTurnRate = Math.sin(state.rollDeg * DEG2RAD) * 42;
+  state.headingDeg =
+    (state.headingDeg + (bankTurnRate + yawInput * yawRate) * dt + 360) % 360;
+
+  // Airspeed target based on throttle + afterburner
+  const baseMinSpeed = 85; // ~165 kts
+  const maxMilSpeed = 340; // ~660 kts
+  const afterburnerSpeed = 520; // ~1010 kts
+  const targetSpeed = state.afterburner
+    ? afterburnerSpeed
+    : baseMinSpeed + state.throttle * (maxMilSpeed - baseMinSpeed);
+
+  const accelRate = state.afterburner ? 2.2 : 1.1;
+  state.speedMs += (targetSpeed - state.speedMs) * Math.min(1, accelRate * dt);
+
+  // Move aircraft forward along its local +X nose vector
+  const hpr = new Cesium.HeadingPitchRoll(
+    getCesiumHeadingRad(state.headingDeg),
+    state.pitchDeg * DEG2RAD,
+    state.rollDeg * DEG2RAD
+  );
+  const frame = Cesium.Transforms.headingPitchRollToFixedFrame(
+    state.position,
+    hpr
+  );
+  const forwardWorld = Cesium.Matrix4.multiplyByPointAsVector(
+    frame,
+    new Cesium.Cartesian3(1, 0, 0),
+    new Cesium.Cartesian3()
+  );
+  Cesium.Cartesian3.normalize(forwardWorld, forwardWorld);
+
+  const displacement = Cesium.Cartesian3.multiplyByScalar(
+    forwardWorld,
+    state.speedMs * dt,
+    new Cesium.Cartesian3()
+  );
+  const prevCarto = Cesium.Cartographic.fromCartesian(state.position);
+  Cesium.Cartesian3.add(state.position, displacement, state.position);
+  const nextCarto = Cesium.Cartographic.fromCartesian(state.position);
+
+  state.verticalSpeedMs = (nextCarto.height - prevCarto.height) / Math.max(dt, 0.001);
+
+  // Sample terrain / ground height (falls back to sea level 0m when flat globe)
+  const sampledHeight = viewer.scene.globe.getHeight(nextCarto);
+  state.groundAlt = Number.isFinite(sampledHeight) ? sampledHeight : 0;
+
+  // Crash when aircraft hits ground or water!
+  if (nextCarto.height <= state.groundAlt + 3) {
+    triggerCrash(state.speedMs, state.verticalSpeedMs, nextCarto);
+  }
+}
+
+function updateHud() {
+  const carto = Cesium.Cartographic.fromCartesian(state.position);
+  const knots = Math.round(state.speedMs * MS_TO_KTS);
+  const mach = (state.speedMs / 340.3).toFixed(2);
+  const throttlePct = Math.round(state.throttle * 100);
+
+  ui.speedVal.textContent = knots;
+  ui.machVal.textContent = mach;
+  ui.throttleVal.textContent = state.afterburner ? "A/B" : `${throttlePct}%`;
+  ui.throttleFill.style.width = `${state.afterburner ? 100 : throttlePct}%`;
+
+  ui.altVal.textContent = Math.round(carto.height);
+  ui.hdgVal.textContent = `${String(Math.round(state.headingDeg)).padStart(3, "0")}°`;
+  const vs = Math.round(state.verticalSpeedMs);
+  ui.vsVal.textContent = `${vs >= 0 ? "+" : ""}${vs} m/s`;
+  ui.pitchVal.textContent = `${Math.round(state.pitchDeg)}°`;
+  ui.rollVal.textContent = `${Math.round(state.rollDeg)}°`;
+
+  ui.horizonLine.style.transform = `rotate(${-state.rollDeg.toFixed(1)}deg) translateY(${(state.pitchDeg * 1.8).toFixed(1)}px)`;
+  const isCockpitView = CAMERA_MODES[state.cameraModeIndex] === "COCKPIT";
+  const fpm = document.querySelector(".flight-path-marker");
+  if (fpm) fpm.classList.toggle("hidden", !isCockpitView);
+  ui.horizonLine.classList.toggle("hidden", !isCockpitView);
+  if (ui.afterburnerTag) ui.afterburnerTag.classList.add("hidden");
+
+  const agl = carto.height - state.groundAlt;
+  const lowDanger = !state.crashed && agl < 110 && state.verticalSpeedMs < -8;
+  if (ui.pullUpTag) ui.pullUpTag.classList.toggle("hidden", !lowDanger);
+
+  if (ui.compassTrack) {
+    const viewportHalf = ui.compassTrack.parentElement.clientWidth / 2;
+    const offsetX = viewportHalf - (state.headingDeg + 360) * COMPASS_PX_PER_DEG;
+    ui.compassTrack.style.transform = `translate3d(${offsetX.toFixed(1)}px, 0, 0)`;
+    const hdgRounded = Math.round(((state.headingDeg % 360) + 360) % 360) % 360;
+    ui.compassHeading.textContent = `${String(hdgRounded).padStart(3, "0")}°`;
+    ui.compassCardinal.textContent = getCardinalString(state.headingDeg);
+  }
+}
+
+async function init() {
+  initCompassTape();
+  try {
+    const res = await fetch("/api/config");
+    config = await res.json();
+  } catch (err) {
+    console.error("Failed to fetch /api/config:", err);
+    setBadge("Backend Offline", "fallback");
+    return;
+  }
+
+  // Show default location name inside the unified AIRSPACE search/select box
+  ui.placeSearch.value = config.defaultLocation.name;
+
+  // Avoid needing a Cesium Ion token when using Google Photorealistic 3D Tiles or OSM fallback
+  Cesium.Ion.defaultAccessToken = "";
+
+  const viewerOptions = {
+    animation: false,
+    timeline: false,
+    geocoder: false,
+    homeButton: false,
+    sceneModePicker: false,
+    baseLayerPicker: false,
+    navigationHelpButton: false,
+    fullscreenButton: false,
+    infoBox: false,
+    selectionIndicator: false,
+    baseLayer: false,
+    shouldAnimate: true,
+    shadows: false,
+  };
+
+  viewer = new Cesium.Viewer("cesiumContainer", viewerOptions);
+  viewer.scene.globe.depthTestAgainstTerrain = false;
+
+  if (config.hasApiKey) {
+    try {
+      Cesium.GoogleMaps.defaultApiKey = config.googleMapsApiKey;
+      googleTileset = await Cesium.createGooglePhotorealistic3DTileset({
+        onlyUsingWithGoogleGeocoder: true,
+      });
+      viewer.scene.primitives.add(googleTileset);
+      viewer.scene.globe.show = false;
+      setBadge("Google 3D Tiles LIVE", "live");
+      ui.mapLayerBtn.textContent = "MAP: GOOGLE 3D";
+      ui.apiKeyBanner.classList.add("hidden");
+    } catch (err) {
+      console.error("Google Photorealistic 3D Tiles failed to load:", err);
+      applyFreeLayer(0);
+    }
+  } else {
+    applyFreeLayer(0);
+    ui.apiKeyBanner.classList.add("hidden");
+  }
+
+  if (config.modelUrl) {
+    await loadJetGlb(config.modelUrl);
+  } else {
+    createProceduralJet();
+  }
+
+  setAircraftFromLocation(config.defaultLocation);
+
+  // Main flight simulation loop
+  viewer.scene.preUpdate.addEventListener(() => {
+    const now = performance.now();
+    const dt = Math.min((now - state.lastTimestamp) / 1000, 0.05);
+    state.lastTimestamp = now;
+
+    if (!state.paused && !state.crashed) {
+      stepPhysics(dt);
+    }
+    updateJetTransform();
+    updateCamera(dt);
+    updateHud();
+    soundEngine.update();
+  });
+}
+
+init();
