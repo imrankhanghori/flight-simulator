@@ -164,7 +164,7 @@ def search_places(q: str = Query(..., min_length=2, max_length=120)):
                 "limit": 6,
                 "addressdetails": 0,
             },
-            headers={"User-Agent": "SkyStrikeFlightSimulator/1.0 (https://github.com/imrankhanghori/skystrike-flight-sim)"},
+            headers={"User-Agent": "SkyStrikeFlightSimulator/1.0 (https://github.com/imrankhanghori/flight-simulator)"},
             timeout=8,
         )
         resp.raise_for_status()
