@@ -967,23 +967,112 @@ function updateCamera(dt = 0.016) {
   });
 }
 
+// Mobile / Touch flight inputs (-1..+1 analog stick + hold buttons)
+const touchInput = {
+  pitch: 0,
+  roll: 0,
+  throttleUp: false,
+  throttleDown: false,
+  afterburner: false,
+};
+
+function initTouchControls() {
+  const zone = document.getElementById("joystickZone");
+  const knob = document.getElementById("joystickKnob");
+  const btnUp = document.getElementById("touchThrUp");
+  const btnDown = document.getElementById("touchThrDown");
+  const btnAb = document.getElementById("touchAbBtn");
+  if (!zone || !knob) return;
+
+  let activePointerId = null;
+  const maxRadius = 38;
+
+  const setKnob = (dx, dy) => {
+    knob.style.transform = `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0)`;
+  };
+
+  const resetStick = () => {
+    activePointerId = null;
+    touchInput.pitch = 0;
+    touchInput.roll = 0;
+    setKnob(0, 0);
+  };
+
+  const updateStickFromEvent = (e) => {
+    const rect = zone.querySelector(".joystick-base").getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    let dx = e.clientX - cx;
+    let dy = e.clientY - cy;
+    const dist = Math.hypot(dx, dy);
+    if (dist > maxRadius) {
+      dx = (dx / dist) * maxRadius;
+      dy = (dy / dist) * maxRadius;
+    }
+    setKnob(dx, dy);
+    touchInput.roll = dx / maxRadius;
+    touchInput.pitch = dy / maxRadius; // push up = nose down, pull down = nose up
+  };
+
+  zone.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    soundEngine.unlock();
+    activePointerId = e.pointerId;
+    zone.setPointerCapture?.(e.pointerId);
+    updateStickFromEvent(e);
+  });
+  zone.addEventListener("pointermove", (e) => {
+    if (e.pointerId !== activePointerId) return;
+    e.preventDefault();
+    updateStickFromEvent(e);
+  });
+  zone.addEventListener("pointerup", (e) => {
+    if (e.pointerId === activePointerId) resetStick();
+  });
+  zone.addEventListener("pointercancel", resetStick);
+
+  const bindHold = (btn, prop) => {
+    if (!btn) return;
+    const on = (e) => {
+      e.preventDefault();
+      soundEngine.unlock();
+      touchInput[prop] = true;
+      btn.classList.add("active");
+    };
+    const off = () => {
+      touchInput[prop] = false;
+      btn.classList.remove("active");
+    };
+    btn.addEventListener("pointerdown", on);
+    btn.addEventListener("pointerup", off);
+    btn.addEventListener("pointerleave", off);
+    btn.addEventListener("pointercancel", off);
+  };
+
+  bindHold(btnUp, "throttleUp");
+  bindHold(btnDown, "throttleDown");
+  bindHold(btnAb, "afterburner");
+}
+
 function stepPhysics(dt) {
-  // Read flight controls
-  const pitchInput =
+  // Combine keyboard and mobile touch inputs
+  const keyPitch =
     (keys.has("KeyS") || keys.has("ArrowDown") ? 1 : 0) -
     (keys.has("KeyW") || keys.has("ArrowUp") ? 1 : 0);
-  const rollInput =
+  const keyRoll =
     (keys.has("KeyD") || keys.has("ArrowRight") ? 1 : 0) -
     (keys.has("KeyA") || keys.has("ArrowLeft") ? 1 : 0);
+  const pitchInput = Cesium.Math.clamp(keyPitch + touchInput.pitch, -1, 1);
+  const rollInput = Cesium.Math.clamp(keyRoll + touchInput.roll, -1, 1);
   const yawInput = (keys.has("KeyE") ? 1 : 0) - (keys.has("KeyQ") ? 1 : 0);
 
-  if (keys.has("ShiftLeft") || keys.has("ShiftRight")) {
+  if (keys.has("ShiftLeft") || keys.has("ShiftRight") || touchInput.throttleUp) {
     state.throttle = Math.min(1, state.throttle + 0.5 * dt);
   }
-  if (keys.has("ControlLeft") || keys.has("ControlRight")) {
+  if (keys.has("ControlLeft") || keys.has("ControlRight") || touchInput.throttleDown) {
     state.throttle = Math.max(0.15, state.throttle - 0.5 * dt);
   }
-  state.afterburner = keys.has("Space");
+  state.afterburner = keys.has("Space") || touchInput.afterburner;
 
   // Attitude rates (deg/s)
   const pitchRate = 42;
@@ -1104,6 +1193,7 @@ function updateHud() {
 
 async function init() {
   initCompassTape();
+  initTouchControls();
   try {
     const res = await fetch("/api/config");
     config = await res.json();
