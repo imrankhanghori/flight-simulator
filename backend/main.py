@@ -150,48 +150,115 @@ def get_locations():
 
 @app.get("/api/search")
 def search_places(q: str = Query(..., min_length=2, max_length=120)):
-    """Search any real-world place using free OpenStreetMap Nominatim geocoding."""
+    """Search any real-world city, town, village, or landmark using free geocoding APIs."""
     query = q.strip()
     if len(query) < 2:
         return {"results": []}
 
+    headers = {"User-Agent": "SkyStrikeFlightSimulator/1.0 (https://github.com/imrankhanghori/flight-simulator)"}
+    errors = []
+
+    # 1. Photon (Komoot) — fast OSM-based autocomplete, cloud-friendly
+    try:
+        resp = requests.get(
+            "https://photon.komoot.io/api/",
+            params={"q": query, "limit": 6},
+            headers=headers,
+            timeout=6,
+        )
+        resp.raise_for_status()
+        data = resp.json()
+        features = data.get("features") or []
+        results = []
+        for idx, feat in enumerate(features):
+            coords = (feat.get("geometry") or {}).get("coordinates") or []
+            if len(coords) < 2:
+                continue
+            lon, lat = float(coords[0]), float(coords[1])
+            props = feat.get("properties") or {}
+            name = props.get("name") or query
+            parts = [p for p in [name, props.get("county"), props.get("state"), props.get("country")] if p]
+            display_name = ", ".join(dict.fromkeys(parts))
+            results.append({
+                "id": f"photon-{props.get('osm_id', idx)}",
+                "name": name,
+                "displayName": display_name,
+                "lat": lat,
+                "lon": lon,
+                "alt": 550,
+                "heading": 0,
+            })
+        if results:
+            return {"results": results, "source": "photon"}
+    except Exception as exc:
+        errors.append(f"photon: {exc}")
+
+    # 2. Open-Meteo Geocoding — ultra-fast global city/town/village fallback
+    try:
+        resp = requests.get(
+            "https://geocoding-api.open-meteo.com/v1/search",
+            params={"name": query, "count": 6, "format": "json"},
+            headers=headers,
+            timeout=6,
+        )
+        resp.raise_for_status()
+        data = resp.json()
+        items = data.get("results") or []
+        results = []
+        for idx, item in enumerate(items):
+            name = item.get("name") or query
+            parts = [p for p in [name, item.get("admin2"), item.get("admin1"), item.get("country")] if p]
+            display_name = ", ".join(dict.fromkeys(parts))
+            elev = float(item.get("elevation") or 0)
+            results.append({
+                "id": f"meteo-{item.get('id', idx)}",
+                "name": name,
+                "displayName": display_name,
+                "lat": float(item["latitude"]),
+                "lon": float(item["longitude"]),
+                "alt": max(550, int(elev + 420)),
+                "heading": 0,
+            })
+        if results:
+            return {"results": results, "source": "open-meteo"}
+    except Exception as exc:
+        errors.append(f"open-meteo: {exc}")
+
+    # 3. Nominatim fallback (may rate-limit shared cloud IPs)
     try:
         resp = requests.get(
             "https://nominatim.openstreetmap.org/search",
-            params={
-                "q": query,
-                "format": "jsonv2",
-                "limit": 6,
-                "addressdetails": 0,
-            },
-            headers={"User-Agent": "SkyStrikeFlightSimulator/1.0 (https://github.com/imrankhanghori/flight-simulator)"},
-            timeout=8,
+            params={"q": query, "format": "jsonv2", "limit": 6, "addressdetails": 0},
+            headers=headers,
+            timeout=6,
         )
         resp.raise_for_status()
         items = resp.json()
+        if isinstance(items, list):
+            results = []
+            for idx, item in enumerate(items):
+                try:
+                    lat = float(item["lat"])
+                    lon = float(item["lon"])
+                except (KeyError, ValueError, TypeError):
+                    continue
+                display_name = item.get("display_name", query)
+                short_name = item.get("name") or display_name.split(",")[0].strip()
+                results.append({
+                    "id": f"osm-{item.get('place_id', idx)}",
+                    "name": short_name,
+                    "displayName": display_name,
+                    "lat": lat,
+                    "lon": lon,
+                    "alt": 550,
+                    "heading": 0,
+                })
+            if results:
+                return {"results": results, "source": "nominatim"}
     except Exception as exc:
-        return {"results": [], "error": str(exc)}
+        errors.append(f"nominatim: {exc}")
 
-    results = []
-    for item in items:
-        try:
-            lat = float(item["lat"])
-            lon = float(item["lon"])
-        except (KeyError, ValueError, TypeError):
-            continue
-        display_name = item.get("display_name", query)
-        short_name = item.get("name") or display_name.split(",")[0].strip()
-        results.append({
-            "id": f"search-{item.get('place_id', len(results))}",
-            "name": short_name,
-            "displayName": display_name,
-            "lat": lat,
-            "lon": lon,
-            "alt": 550,
-            "heading": 0,
-        })
-
-    return {"results": results}
+    return {"results": [], "error": "; ".join(errors) if errors else None}
 
 
 app.mount("/", StaticFiles(directory=str(FRONTEND_DIR), html=True), name="frontend")
