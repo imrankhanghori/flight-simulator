@@ -1602,9 +1602,13 @@ function connectMultiplayer(name) {
     if (msg.type === "welcome") {
       mp.count = msg.count || 1;
       for (const p of msg.players || []) {
-        ensureRemotePlayer(p.id, p.name).then((entry) => {
-          if (p.state) entry.target = p.state;
-        });
+        ensureRemotePlayer(p.id, p.name);
+        const entry = mp.remotes.get(p.id);
+        if (entry && p.state) {
+          entry.target = p.state;
+          entry.current = { ...p.state };
+          entry.lastPacketAt = performance.now();
+        }
       }
       updateSessionBadge();
     } else if (msg.type === "player_joined") {
@@ -1616,10 +1620,19 @@ function connectMultiplayer(name) {
       removeRemotePlayer(msg.id);
       updateSessionBadge();
     } else if (msg.type === "state" && msg.state) {
-      ensureRemotePlayer(msg.id, msg.name).then((entry) => {
+      let entry = mp.remotes.get(msg.id);
+      if (!entry) {
+        ensureRemotePlayer(msg.id, msg.name);
+        entry = mp.remotes.get(msg.id);
+      } else if (msg.name && entry.label) {
+        entry.name = msg.name;
+        entry.label.label.text = msg.name;
+      }
+      if (entry) {
         entry.target = msg.state;
+        entry.lastPacketAt = performance.now();
         if (!entry.current) entry.current = { ...msg.state };
-      });
+      }
     } else if (msg.type === "fire" && Array.isArray(msg.pos) && Array.isArray(msg.vel)) {
       spawnTracer(
         new Cesium.Cartesian3(msg.pos[0], msg.pos[1], msg.pos[2]),
@@ -1757,7 +1770,7 @@ function updateMultiplayerAndGun(dt) {
   if (hitsEl) hitsEl.textContent = String(mp.hits);
 
   mp.sendAccum += dt;
-  if (mp.ws && mp.ws.readyState === WebSocket.OPEN && state.position && mp.sendAccum >= 0.08) {
+  if (mp.ws && mp.ws.readyState === WebSocket.OPEN && state.position && mp.sendAccum >= 0.05) {
     mp.sendAccum = 0;
     const carto = Cesium.Cartographic.fromCartesian(state.position);
     mp.ws.send(JSON.stringify({
@@ -1769,16 +1782,37 @@ function updateMultiplayerAndGun(dt) {
         hdg: state.headingDeg,
         pitch: state.pitchDeg,
         roll: state.rollDeg,
+        speed: state.speedMs,
       },
     }));
   }
 
-  const lerp = Math.min(1, dt * 9);
+  const nowMs = performance.now();
+  const lerp = Math.min(1, dt * 12);
   for (const remote of mp.remotes.values()) {
     if (!remote.target || !remote.current) continue;
-    remote.current.lon += (remote.target.lon - remote.current.lon) * lerp;
-    remote.current.lat += (remote.target.lat - remote.current.lat) * lerp;
-    remote.current.alt += (remote.target.alt - remote.current.alt) * lerp;
+
+    // Dead-reckoning: extrapolate target forward between packets so remote planes stay smooth & never freeze
+    const ageSec = Math.min(0.6, Math.max(0, (nowMs - (remote.lastPacketAt || nowMs)) / 1000));
+    const speedMs = Number(remote.target.speed || 0);
+    let predLon = remote.target.lon;
+    let predLat = remote.target.lat;
+    let predAlt = remote.target.alt;
+    if (speedMs > 1 && ageSec > 0.001) {
+      const hRad = remote.target.hdg * DEG2RAD;
+      const pRad = remote.target.pitch * DEG2RAD;
+      const horizDist = speedMs * Math.cos(pRad) * ageSec;
+      const dNorth = Math.cos(hRad) * horizDist;
+      const dEast = Math.sin(hRad) * horizDist;
+      const cosLat = Math.max(0.2, Math.cos(remote.target.lat * DEG2RAD));
+      predLat += dNorth / 111000;
+      predLon += dEast / (111000 * cosLat);
+      predAlt += speedMs * Math.sin(pRad) * ageSec;
+    }
+
+    remote.current.lon += (predLon - remote.current.lon) * lerp;
+    remote.current.lat += (predLat - remote.current.lat) * lerp;
+    remote.current.alt += (predAlt - remote.current.alt) * lerp;
     remote.current.hdg += shortestAngleDiffDeg(remote.target.hdg, remote.current.hdg) * lerp;
     remote.current.pitch += (remote.target.pitch - remote.current.pitch) * lerp;
     remote.current.roll += (remote.target.roll - remote.current.roll) * lerp;
