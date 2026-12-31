@@ -1833,9 +1833,10 @@ function updateMultiplayerAndGun(dt) {
         const rPos = Cesium.Cartesian3.fromDegrees(remote.current.lon, remote.current.lat, remote.current.alt);
         if (pointToSegmentDistance(rPos, prevPos, t.pos) < 34) {
           mp.hits += 1;
+          remote.hp = Math.max(0, (typeof remote.hp === "number" ? remote.hp : MAX_BULLET_HP) - 1);
           const hm = document.getElementById("hitMarker");
           if (hm) {
-            hm.textContent = `HIT! ${remote.name}`;
+            hm.textContent = `HIT! ${remote.name} (${remote.hp}/${MAX_BULLET_HP})`;
             hm.classList.remove("hidden");
             mp.hitBannerUntil = performance.now() + 700;
           }
@@ -1873,6 +1874,7 @@ function updateMultiplayerAndGun(dt) {
         roll: state.rollDeg,
         speed: state.speedMs,
         crashed: state.crashed,
+        hp: mp.hp,
       },
     }));
   }
@@ -1893,6 +1895,10 @@ function updateMultiplayerAndGun(dt) {
       continue;
     } else if (remote.crashed && remote.target.crashed === false) {
       remote.crashed = false;
+      remote.hp = MAX_BULLET_HP;
+    }
+    if (typeof remote.target.hp === "number") {
+      remote.hp = remote.target.hp;
     }
 
     // Dead-reckoning: extrapolate target forward between packets so remote planes stay smooth & never freeze
@@ -1936,12 +1942,11 @@ function updateMultiplayerAndGun(dt) {
     }
 
     if (remote.tagEl) {
-      const distM = state.position ? Cesium.Cartesian3.distance(state.position, pos) : 0;
-      const distTxt = distM >= 1000 ? `${(distM / 1000).toFixed(1)}km` : `${Math.round(distM)}m`;
+      const remoteHp = typeof remote.hp === "number" ? remote.hp : MAX_BULLET_HP;
       const screen = Cesium.SceneTransforms.worldToWindowCoordinates(viewer.scene, pos);
       const onScreen = screen && screen.x > -40 && screen.x < window.innerWidth + 40 && screen.y > -40 && screen.y < window.innerHeight + 40;
       if (onScreen && !remote.crashed) {
-        remote.tagEl.textContent = `${remote.name} · ${distTxt}`;
+        remote.tagEl.textContent = `${remote.name} · ${remoteHp}/${MAX_BULLET_HP}`;
         remote.tagEl.style.left = `${screen.x.toFixed(1)}px`;
         remote.tagEl.style.top = `${Math.max(24, screen.y - 26).toFixed(1)}px`;
         remote.tagEl.classList.remove("hidden");
