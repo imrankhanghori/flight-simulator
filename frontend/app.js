@@ -1947,7 +1947,7 @@ function updateMultiplayerAndGun(dt) {
       !remote.crashed &&
       state.position &&
       nowMs > (mp.spawnGraceUntil || 0) &&
-      Cesium.Cartesian3.distance(state.position, pos) < 16
+      Cesium.Cartesian3.distance(state.position, pos) < 7.5
     ) {
       spawnRemoteExplosion(pos);
       remote.crashed = true;
