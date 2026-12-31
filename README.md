@@ -1,27 +1,37 @@
-# ✈️ flight-simulator — 3D Open-World Fighter Jet Simulator (v2.0)
+# ✈️ flight Simulator
 
-A modular, browser-based 3D open-world fighter jet simulator built with **CesiumJS**, native **ES Modules**, and **FastAPI (Python)**. Fly over real-world satellite imagery across India and the globe with zero paid API keys required.
+A browser-based 3D fighter jet simulator built with **CesiumJS**, **HTML/CSS/JavaScript**, and a **FastAPI (Python)** backend. Fly over real-world global satellite imagery—including major Indian landmarks and any searched location on Earth—with **zero paid API keys required**.
 
 ---
 
-## ✨ Architecture (`frontend/js/`)
+## ✨ Features
 
-| Module | Responsibility |
-| --- | --- |
-| `AircraftController.js` | Main fixed-timestep loop, UI wiring, search, save/load |
-| `FlightPhysics.js` | 120 Hz fixed-timestep 6DOF quaternion aerodynamics (lift, drag, thrust, gravity, AoA, air density vs altitude, stall/recovery, G-force, fuel burn, wind/turbulence, ground roll/braking) |
-| `AircraftSystems.js` | Engine on/off & RPM spool, throttle, afterburner, landing gear, flaps, airbrakes, wheel brakes, fuel, flight assist, warnings |
-| `InputManager.js` | Keyboard, mouse-flight toggle (`X`), Gamepad API, mobile touch joystick/buttons, input smoothing & sensitivity |
-| `WorldManager.js` | Aircraft glTF/GLB loader, GLSL red Mach-diamond afterburner shader, supersonic vapor cone, contrails, flares, autocannon tracers, clouds & sky lighting |
-| `TerrainManager.js` | Esri World Imagery, Sentinel-2 Cloudless, OpenStreetMap, optional Google Photorealistic 3D Tiles, adaptive SSE & ground height sampling |
-| `WeatherManager.js` | Clear / Cloudy / Rainy / Stormy presets, rain & lightning canvas overlay, turbulence, wind & live Open-Meteo weather (`/api/weather`) |
-| `CollisionManager.js` | Continuous terrain collision check, landing gear clearance, soft/hard/butter landing evaluation, crash fireball, smoke & respawn |
-| `CameraManager.js` | 6 smooth damped cameras (`CHASE`, `COCKPIT`, `CINEMATIC`, `WING`, `ORBIT`, `FREE`), speed-dependent FOV, turbulence shake & ground-clip prevention |
-| `AudioManager.js` | Web Audio engine/RPM, wind, afterburner, landing gear servo, runway rolling noise, rain, thunder, stall/pull-up beeps, sonic boom, flares, cannon, crash boom & independent volume mixer |
-| `MissionManager.js` | Free Flight, Checkpoint Rings, Time Trial, Touchdown Challenge, live waypoint bearing & scoring |
-| `HUDManager.js` | Transparent aviation HUD (IAS, GS, MSL, AGL, V/S, Mach, AoA, G-force, Fuel, Throttle, Lat/Lon, Gear/Flaps/Brake/Engine/Assist pills, compass tape, artificial horizon, radar & tutorial) |
-| `PerformanceManager.js` | Low / Medium / High (RTX 3050 tuned) / Ultra presets, adaptive screen-space error & optional FPS monitor |
-| `SaveManager.js` | `localStorage` + FastAPI persistence for settings, flight state & flight history |
+- **Real-World Free Satellite Imagery (No API Key Required)**
+  - **Esri World Imagery** (default high-resolution global satellite)
+  - **Sentinel-2 Cloudless** (EOX)
+  - **OpenStreetMap** street map layer
+  - Instant layer switching via **`M`** or the **`MAP`** button
+  - Optional support for **Google Photorealistic 3D Tiles** via `GOOGLE_MAPS_API_KEY`
+- **Unified Airspace Search & Presets**
+  - Click the `AIRSPACE` box for instant presets or type **any city, landmark, or airport** worldwide (powered by OpenStreetMap Nominatim via `/api/search`)
+  - Built-in **India** presets: **Mumbai Marine Drive** *(default)*, **New Delhi (India Gate)**, **Leh / Ladakh (Himalayas)**, **Bengaluru**, **Goa Coastline**, and **Jaipur (Amber Fort)**
+  - Global presets: **San Francisco Bay**, **Manhattan (NYC)**, **Tokyo Bay**, **Dubai Marina**, and **Grand Canyon**
+- **3D Fighter Jet Model & Flight Physics**
+  - Self-contained Blockbench glTF fighter jet (`frontend/plane model/plane/source/model.gltf`) with auto-scaling and procedural fallback (`frontend/assets/jet.glb`)
+  - Spring-damped dynamic chase camera (your plane visibly banks, pitches, and accelerates across the horizon)
+  - Three camera modes (**`C`**): `CHASE`, `WIDE`, and `COCKPIT` (reticle & horizon lines appear cleanly in `COCKPIT` mode)
+  - Live **G-Force**, **Mach**, **AGL**, **V/S**, **throttle**, and **stall warning** physics
+  - Ground/water **crash detection** with expanding fireball, smoke, camera shake, **`⚠ PULL UP`** warning, and **`RESPAWN (R)`**
+- **Effects, Weapons & Web Audio Sound**
+  - Custom **GPU GLSL shader red afterburner flames** with animated **Mach shock diamonds** (`Space`)
+  - **Supersonic Mach 1.0 vapor cone** & sonic boom
+  - **Wingtip vapor contrails** during high-G turns, afterburner, or high speed
+  - **Countermeasure flares** (`F`) and **twin autocannon tracers** (`G`)
+  - **Time-of-day / sky lighting** (`T`): `DAY`, `GOLDEN`, `SUNSET`, and `NIGHT`
+  - **Tactical circular radar** with heading-up sweep, North marker, and flight path trail
+  - Real-time synthesized **Web Audio** sound engine: turbine whine, exhaust rumble, speed-reactive wind, afterburner roar, flare pop, cannon burst, sonic boom, and crash explosion (`U` to mute/unmute)
+- **Aviation HUD & Compass**
+  - Scrolling top-center **heading compass tape** (`N`, `NE`, `E`, `SE`, `S`, `SW`, `W`, `NW`) with degree ticks and live readout
 
 ---
 
@@ -29,54 +39,115 @@ A modular, browser-based 3D open-world fighter jet simulator built with **Cesium
 
 | Key | Action |
 | --- | --- |
-| `W` / `S` or `↑` / `↓` | Pitch |
-| `A` / `D` or `←` / `→` | Roll (coordinated bank turns) |
-| `Q` / `E` | Yaw / ground steering |
-| `Shift` / `Ctrl` | Throttle up / down |
-| `Space` | Afterburner (GLSL Mach-diamond flames) |
-| `L` | Landing gear toggle |
-| `V` | Cycle flaps (`0 / 1 / FULL`) |
-| `B` | Airbrake toggle |
-| `Z` | Wheel brakes |
-| `I` | Engine startup / shutdown |
-| `H` | Flight assist toggle |
-| `X` | Mouse flight toggle |
-| `F` / `G` | Countermeasure flares / Twin autocannon |
-| `T` / `Y` | Cycle sky (`DAY / GOLDEN / SUNSET / NIGHT`) / Weather |
-| `M` / `C` / `U` | Map layer / 6 cameras / Mute audio |
-| `P` / `R` | Pause / Reset & Respawn |
-
-Mobile & tablet devices automatically display a **virtual touch flight stick** and **`G` / `FLR` / `GUN` / `+` / `−` / `A/B`** thumb buttons.
+| `W` / `S` or `↑` / `↓` | Pitch nose down / up |
+| `A` / `D` or `←` / `→` | Roll left / right (banks into turns) |
+| `Q` / `E` | Yaw left / right |
+| `Shift` / `Ctrl` | Increase / decrease throttle |
+| `Space` | Afterburner (Mach shock-diamond flames + boost) |
+| `F` | Deploy countermeasure flares |
+| `G` | Fire twin autocannon tracers |
+| `T` | Cycle sky / time of day (`DAY` / `GOLDEN` / `SUNSET` / `NIGHT`) |
+| `M` | Switch free map layer (`SATELLITE` / `SENTINEL-2` / `STREET`) |
+| `C` | Cycle camera (`CHASE` / `WIDE` / `COCKPIT`) |
+| `U` | Toggle sound (`SFX: ON / OFF`) |
+| `P` | Pause / Resume |
+| `R` | Reset / Respawn aircraft |
 
 ---
 
-## 🔌 Backend API (`backend/main.py`)
+## 🛠️ Tech Stack
+
+- **Backend:** Python 3.10+, FastAPI, Uvicorn, python-dotenv, Requests
+- **Frontend:** HTML5, CSS3, Vanilla JavaScript, CesiumJS (CDN), Web Audio API
+- **3D Assets:** glTF / GLB (`model.gltf` + procedural `jet.glb` generator)
+- **Map & Geocoding:** Esri World Imagery, EOX Sentinel-2 Cloudless, OpenStreetMap, Nominatim
+- **Hosting:** Render (configured via `render.yaml`, `Procfile`, and `runtime.txt`)
+
+---
+
+## 📁 Project Structure
+
+```text
+flight-simulator/
+├── backend/
+│   └── main.py                  # FastAPI server (/api/health, /api/config, /api/locations, /api/search)
+├── frontend/
+│   ├── index.html               # App shell, HUD, compass, radar & CesiumJS CDN
+│   ├── styles.css               # Tactical HUD, radar, crash overlay & responsive styles
+│   ├── app.js                   # Flight physics, cameras, GLSL afterburners, FX & Web Audio
+│   ├── assets/
+│   │   └── jet.glb              # Procedural stealth fighter jet fallback model
+│   └── plane model/
+│       └── plane/source/
+│           └── model.gltf       # Primary self-contained fighter jet model
+├── scripts/
+│   └── generate_jet_glb.py      # Pure-Python generator for frontend/assets/jet.glb
+├── .env.example                 # Optional Google Photorealistic 3D Tiles API key template
+├── Procfile                     # Process command for cloud hosting
+├── render.yaml                  # Render Blueprint deployment config
+├── requirements.txt             # Python dependencies
+└── runtime.txt                  # Python runtime pin for Render
+```
+
+---
+
+## 🚀 Run Locally
+
+1. **Clone the repository**
+   ```bash
+   git clone https://github.com/imrankhanghori/flight-simulator.git
+   cd flight-simulator
+   ```
+
+2. **Create a virtual environment and install dependencies**
+   ```powershell
+   python -m venv venv
+   .\venv\Scripts\python.exe -m pip install -r requirements.txt
+   ```
+
+3. **Start the server**
+   ```powershell
+   .\venv\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 --reload
+   ```
+
+4. **Open in your browser**
+   - Visit **http://127.0.0.1:8000**
+   - Click anywhere or press any key to unlock browser audio.
+
+*(No `.env` file is required for free satellite imagery and search.)*
+
+---
+
+## ☁️ Deploy on Render
+
+This repository includes [render.yaml](render.yaml), [Procfile](Procfile), and [runtime.txt](runtime.txt) for 1-click deployment:
+
+1. Sign in to [Render](https://render.com) with GitHub.
+2. Click **New → Blueprint** and select **`imrankhanghori/flight-simulator`**.
+3. Render automatically configures:
+   - **Plan:** Free
+   - **Build Command:** `pip install -r requirements.txt`
+   - **Start Command:** `uvicorn backend.main:app --host 0.0.0.0 --port $PORT`
+   - **Health Check:** `/api/health`
+4. Click **Apply / Deploy**.
+
+> **Optional Google 3D Tiles:** If you later want Google Photorealistic 3D Tiles, copy `.env.example` to `.env` (locally) or set `GOOGLE_MAPS_API_KEY` in Render’s environment variables.
+
+---
+
+## 🔌 API Endpoints
 
 | Endpoint | Description |
 | --- | --- |
-| `GET /api/health` | Health check |
-| `GET /api/config` | Aircraft specs, 15 airports & global presets, map config |
-| `GET /api/search?q=<place>` | Cloud-friendly free search (`Photon` → `Open-Meteo` → `Nominatim`) |
-| `GET /api/weather?lat=<lat>&lon=<lon>` | Live weather via Open-Meteo with graceful fallback |
-| `GET / POST / DELETE /api/history` | Persistent flight log history |
-| `GET / POST /api/state` | Save / resume flight position, throttle & fuel |
+| `GET /api/health` | Health check (`{"status": "ok", "service": "SkyStrike"}`) |
+| `GET /api/config` | Returns map config, preset locations, and active 3D model URL |
+| `GET /api/locations` | Lists preset Indian & global flying locations |
+| `GET /api/search?q=<place>` | Free geocoding search proxy via OpenStreetMap Nominatim |
 
 ---
 
-## 📝 Limitations & Fallbacks
+## Attribution
 
-- **JSBSim:** Not bundled in browser builds to avoid C++/WASM build complexity on free hosting; replaced with a client-side 120 Hz fixed-timestep 6DOF quaternion aerodynamic model.
-- **3D Buildings & High-Res DEM Terrain:** Google Photorealistic 3D Tiles requires a paid API key. Without `GOOGLE_MAPS_API_KEY`, the app uses free Esri World Imagery / Sentinel-2 / OpenStreetMap with safe elevation fallback (`groundAlt`).
-- **Live Weather:** Uses free Open-Meteo; falls back silently to local presets if unreachable.
-
----
-
-## 🚀 Run Locally & Deploy
-
-```powershell
-python -m venv venv
-.\venv\Scripts\python.exe -m pip install -r requirements.txt
-.\venv\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 --reload
-```
-
-Render deploys automatically from `main` via [render.yaml](render.yaml), [Procfile](Procfile), and [runtime.txt](runtime.txt).
+- **3D Engine:** [CesiumJS](https://cesium.com/platform/cesiumjs/)
+- **Satellite & Map Imagery:** Esri World Imagery (Maxar, Earthstar Geographics), Sentinel-2 cloudless by EOX IT Services GmbH, © OpenStreetMap contributors
+- **Geocoding:** OpenStreetMap Nominatim
