@@ -1836,7 +1836,7 @@ function updateMultiplayerAndGun(dt) {
           remote.hp = Math.max(0, (typeof remote.hp === "number" ? remote.hp : MAX_BULLET_HP) - 1);
           const hm = document.getElementById("hitMarker");
           if (hm) {
-            hm.textContent = `HIT! ${remote.name} (${remote.hp}/${MAX_BULLET_HP})`;
+            hm.textContent = `HIT! ${remote.name}`;
             hm.classList.remove("hidden");
             mp.hitBannerUntil = performance.now() + 700;
           }
@@ -1946,7 +1946,7 @@ function updateMultiplayerAndGun(dt) {
       const screen = Cesium.SceneTransforms.worldToWindowCoordinates(viewer.scene, pos);
       const onScreen = screen && screen.x > -40 && screen.x < window.innerWidth + 40 && screen.y > -40 && screen.y < window.innerHeight + 40;
       if (onScreen && !remote.crashed) {
-        remote.tagEl.textContent = `${remote.name} · ${remoteHp}/${MAX_BULLET_HP}`;
+        remote.tagEl.textContent = remote.name;
         remote.tagEl.style.left = `${screen.x.toFixed(1)}px`;
         remote.tagEl.style.top = `${Math.max(24, screen.y - 26).toFixed(1)}px`;
         remote.tagEl.classList.remove("hidden");
