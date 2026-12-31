@@ -271,6 +271,7 @@ def search_places(q: str = Query(..., min_length=2, max_length=120)):
 # Single global multiplayer server: all players share the same room
 GLOBAL_ROOM_ID = "GLOBAL"
 ROOMS: Dict[str, Dict[str, dict]] = {GLOBAL_ROOM_ID: {}}
+SPAWN_SLOT_COUNTER = 0
 
 
 async def _broadcast_room(session_id: str, message: dict, exclude_id: str = ""):
@@ -309,9 +310,12 @@ async def websocket_multiplayer(websocket: WebSocket, session_id: str):
             mtype = msg.get("type")
 
             if mtype == "join":
+                global SPAWN_SLOT_COUNTER
                 player_id = str(msg.get("id") or id(websocket))[:24]
                 name = str(msg.get("name") or "PILOT").strip()[:16] or "PILOT"
-                room[player_id] = {"ws": websocket, "name": name, "state": None}
+                slot = SPAWN_SLOT_COUNTER
+                SPAWN_SLOT_COUNTER += 1
+                room[player_id] = {"ws": websocket, "name": name, "state": None, "slot": slot}
                 existing = [
                     {"id": pid, "name": p["name"], "state": p["state"]}
                     for pid, p in room.items()
@@ -321,6 +325,7 @@ async def websocket_multiplayer(websocket: WebSocket, session_id: str):
                     "type": "welcome",
                     "sessionId": room_id,
                     "id": player_id,
+                    "slot": slot,
                     "count": len(room),
                     "players": existing,
                 }))
@@ -374,6 +379,19 @@ async def websocket_multiplayer(websocket: WebSocket, session_id: str):
                         "victim": room.get(player_id, {}).get("name", "PILOT"),
                     },
                 )
+
+            elif mtype == "collided" and player_id:
+                target_id = msg.get("targetId")
+                target = room.get(target_id)
+                me_name = room.get(player_id, {}).get("name", "PILOT")
+                if target:
+                    try:
+                        await target["ws"].send_text(json.dumps({
+                            "type": "midair_crash",
+                            "with": me_name,
+                        }))
+                    except Exception:
+                        pass
 
             elif mtype == "respawn" and player_id:
                 await _broadcast_room(

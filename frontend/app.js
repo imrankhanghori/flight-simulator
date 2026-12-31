@@ -429,11 +429,35 @@ function clearCrashEffects() {
   if (ui.pullUpTag) ui.pullUpTag.classList.add("hidden");
 }
 
-function setAircraftFromLocation(loc) {
+function getStaggeredSpawnLocation(loc, slotOverride) {
+  const slot = typeof slotOverride === "number"
+    ? slotOverride
+    : (typeof mp !== "undefined" ? mp.spawnSlot : 0);
+  if (!slot && slot !== 0) return loc;
+  const ring = Math.floor((slot + 1) / 2);
+  const side = slot === 0 ? 0 : (slot % 2 === 1 ? 1 : -1);
+  // Formation spacing: ~70m laterally per slot, slight fore/aft stagger, +12m altitude step
+  const lateralM = side * ring * 70;
+  const forwardM = -ring * 24;
+  const altOffsetM = ring * 12;
+  const hdgRad = (loc.heading ?? 0) * DEG2RAD;
+  const dEast = Math.cos(hdgRad) * lateralM + Math.sin(hdgRad) * forwardM;
+  const dNorth = -Math.sin(hdgRad) * lateralM + Math.cos(hdgRad) * forwardM;
+  const cosLat = Math.max(0.2, Math.cos(loc.lat * DEG2RAD));
+  return {
+    ...loc,
+    lon: loc.lon + dEast / (111000 * cosLat),
+    lat: loc.lat + dNorth / 111000,
+    alt: (loc.alt ?? 380) + altOffsetM,
+  };
+}
+
+function setAircraftFromLocation(loc, applySlotOffset = true) {
   clearCrashEffects();
   activeLocation = loc;
-  state.position = Cesium.Cartesian3.fromDegrees(loc.lon, loc.lat, loc.alt);
-  state.headingDeg = loc.heading ?? 0;
+  const spawnLoc = applySlotOffset ? getStaggeredSpawnLocation(loc) : loc;
+  state.position = Cesium.Cartesian3.fromDegrees(spawnLoc.lon, spawnLoc.lat, spawnLoc.alt);
+  state.headingDeg = spawnLoc.heading ?? 0;
   state.pitchDeg = 0;
   state.rollDeg = 0;
   state.throttle = 0.65;
@@ -459,6 +483,7 @@ function setAircraftFromLocation(loc) {
   camState.initialized = true;
   if (typeof mp !== "undefined") {
     mp.hp = MAX_BULLET_HP;
+    mp.spawnGraceUntil = performance.now() + 2500;
     if (mp.ws && mp.ws.readyState === WebSocket.OPEN) {
       mp.ws.send(JSON.stringify({ type: "respawn" }));
     }
@@ -1399,6 +1424,8 @@ const mp = {
   count: 1,
   hp: MAX_BULLET_HP,
   hits: 0,
+  spawnSlot: 0,
+  spawnGraceUntil: 0,
   sendAccum: 0,
   gunCooldown: 0,
   hitBannerUntil: 0,
@@ -1633,6 +1660,10 @@ function connectMultiplayer(name) {
 
     if (msg.type === "welcome") {
       mp.count = msg.count || 1;
+      if (typeof msg.slot === "number") {
+        mp.spawnSlot = msg.slot;
+        if (activeLocation) setAircraftFromLocation(activeLocation, true);
+      }
       for (const p of msg.players || []) {
         ensureRemotePlayer(p.id, p.name);
         const entry = mp.remotes.get(p.id);
@@ -1710,6 +1741,18 @@ function connectMultiplayer(name) {
       const remote = mp.remotes.get(msg.id);
       if (remote) {
         remote.crashed = false;
+      }
+    } else if (msg.type === "midair_crash") {
+      const hm = document.getElementById("hitMarker");
+      if (hm) {
+        hm.textContent = `COLLIDED WITH ${msg.with || "PILOT"}!`;
+        hm.classList.remove("hidden");
+        mp.hitBannerUntil = performance.now() + 2600;
+      }
+      if (!state.crashed && state.position) {
+        const carto = Cesium.Cartographic.fromCartesian(state.position);
+        triggerCrash(state.speedMs, state.verticalSpeedMs, carto);
+        mp.hp = MAX_BULLET_HP;
       }
     }
   });
@@ -1896,6 +1939,32 @@ function updateMultiplayerAndGun(dt) {
         : Cesium.Matrix4.IDENTITY;
       remote.model.modelMatrix = Cesium.Matrix4.multiply(frame, yawFix, new Cesium.Matrix4());
       remote.model.show = true;
+    }
+
+    // Mid-air plane-to-plane collision -> BOTH planes blast & destroy!
+    if (
+      !state.crashed &&
+      !remote.crashed &&
+      state.position &&
+      nowMs > (mp.spawnGraceUntil || 0) &&
+      Cesium.Cartesian3.distance(state.position, pos) < 16
+    ) {
+      spawnRemoteExplosion(pos);
+      remote.crashed = true;
+      if (remote.model) remote.model.show = false;
+      if (remote.label) remote.label.show = false;
+      if (mp.ws && mp.ws.readyState === WebSocket.OPEN) {
+        mp.ws.send(JSON.stringify({ type: "collided", targetId: remote.id }));
+      }
+      const hm = document.getElementById("hitMarker");
+      if (hm) {
+        hm.textContent = `COLLIDED WITH ${remote.name}!`;
+        hm.classList.remove("hidden");
+        mp.hitBannerUntil = performance.now() + 2600;
+      }
+      const myCarto = Cesium.Cartographic.fromCartesian(state.position);
+      triggerCrash(state.speedMs, state.verticalSpeedMs, myCarto);
+      mp.hp = MAX_BULLET_HP;
     }
   }
 }
