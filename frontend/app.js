@@ -1402,14 +1402,16 @@ async function init() {
     const dt = Math.min((now - state.lastTimestamp) / 1000, 0.05);
     state.lastTimestamp = now;
 
-    if (!state.paused && !state.crashed) {
+    if (mp.started && !state.paused && !state.crashed) {
       stepPhysics(dt);
     }
     updateJetTransform();
     updateCamera(dt);
     updateHud();
-    updateMultiplayerAndGun(dt);
-    soundEngine.update();
+    if (mp.started) {
+      updateMultiplayerAndGun(dt);
+      soundEngine.update();
+    }
   });
 }
 
@@ -1417,6 +1419,7 @@ const MAX_BULLET_HP = 5;
 
 const mp = {
   ws: null,
+  started: false,
   playerId: `p_${Math.random().toString(36).slice(2, 10)}`,
   pilotName: "PILOT",
   sessionId: "",
@@ -1788,12 +1791,14 @@ function initMultiplayerAndGun() {
   if (nameInput) nameInput.value = savedName;
 
   const doLaunch = () => {
-    const nm = (nameInput?.value || "PILOT").trim();
+    const nm = (nameInput?.value || "").trim();
     if (!nm) {
-      if (hint) hint.textContent = "Enter a pilot username first.";
+      if (hint) hint.textContent = "Enter your name to start the game.";
       nameInput?.focus();
       return;
     }
+    mp.started = true;
+    state.lastTimestamp = performance.now();
     soundEngine.unlock();
     connectMultiplayer(nm);
     lobby?.classList.add("hidden");
