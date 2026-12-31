@@ -1382,6 +1382,8 @@ async function init() {
   });
 }
 
+const MAX_BULLET_HP = 13;
+
 const mp = {
   ws: null,
   playerId: `p_${Math.random().toString(36).slice(2, 10)}`,
@@ -1389,7 +1391,7 @@ const mp = {
   sessionId: "",
   connected: false,
   count: 1,
-  hp: 100,
+  hp: MAX_BULLET_HP,
   hits: 0,
   sendAccum: 0,
   gunCooldown: 0,
@@ -1399,6 +1401,20 @@ const mp = {
   tracerCollection: null,
   localLabel: null,
 };
+
+function pointToSegmentDistance(point, segStart, segEnd) {
+  const ab = Cesium.Cartesian3.subtract(segEnd, segStart, new Cesium.Cartesian3());
+  const ap = Cesium.Cartesian3.subtract(point, segStart, new Cesium.Cartesian3());
+  const abLenSq = Cesium.Cartesian3.magnitudeSquared(ab);
+  if (abLenSq < 1e-6) return Cesium.Cartesian3.distance(point, segStart);
+  const t = Cesium.Math.clamp(Cesium.Cartesian3.dot(ap, ab) / abLenSq, 0, 1);
+  const closest = Cesium.Cartesian3.add(
+    segStart,
+    Cesium.Cartesian3.multiplyByScalar(ab, t, new Cesium.Cartesian3()),
+    new Cesium.Cartesian3()
+  );
+  return Cesium.Cartesian3.distance(point, closest);
+}
 
 function randomSessionId() {
   return `FS-${Math.floor(1000 + Math.random() * 9000)}`;
@@ -1621,17 +1637,28 @@ function connectMultiplayer(name, sessionId) {
         false
       );
     } else if (msg.type === "damaged") {
-      mp.hp = Math.max(0, mp.hp - (msg.damage || 20));
+      const dmg = Math.max(1, Number(msg.damage || 1));
+      mp.hp = Math.max(0, mp.hp - dmg);
       const hm = document.getElementById("hitMarker");
       if (hm) {
-        hm.textContent = `HIT BY ${msg.by || "ENEMY"}`;
+        hm.textContent = `HIT BY ${msg.by || "ENEMY"} (${mp.hp}/${MAX_BULLET_HP})`;
         hm.classList.remove("hidden");
-        mp.hitBannerUntil = performance.now() + 900;
+        mp.hitBannerUntil = performance.now() + 950;
       }
       if (mp.hp <= 0 && !state.crashed) {
+        if (mp.ws && mp.ws.readyState === WebSocket.OPEN) {
+          mp.ws.send(JSON.stringify({ type: "defeated", by: msg.by || "ENEMY" }));
+        }
         const carto = Cesium.Cartographic.fromCartesian(state.position);
         triggerCrash(state.speedMs, state.verticalSpeedMs, carto);
-        mp.hp = 100;
+        mp.hp = MAX_BULLET_HP;
+      }
+    } else if (msg.type === "defeated") {
+      const hm = document.getElementById("hitMarker");
+      if (hm) {
+        hm.textContent = `${msg.by || "PILOT"} DEFEATED ${msg.victim || "PILOT"}!`;
+        hm.classList.remove("hidden");
+        mp.hitBannerUntil = performance.now() + 2600;
       }
     }
   });
@@ -1708,6 +1735,7 @@ function updateMultiplayerAndGun(dt) {
       mp.tracers.splice(i, 1);
       continue;
     }
+    const prevPos = Cesium.Cartesian3.clone(t.pos);
     const step = Cesium.Cartesian3.multiplyByScalar(t.vel, dt, new Cesium.Cartesian3());
     Cesium.Cartesian3.add(t.pos, step, t.pos);
     t.pt.position = t.pos;
@@ -1716,7 +1744,7 @@ function updateMultiplayerAndGun(dt) {
       for (const [rid, remote] of mp.remotes.entries()) {
         if (!remote.current) continue;
         const rPos = Cesium.Cartesian3.fromDegrees(remote.current.lon, remote.current.lat, remote.current.alt);
-        if (Cesium.Cartesian3.distance(t.pos, rPos) < 26) {
+        if (pointToSegmentDistance(rPos, prevPos, t.pos) < 34) {
           mp.hits += 1;
           const hm = document.getElementById("hitMarker");
           if (hm) {
@@ -1725,7 +1753,7 @@ function updateMultiplayerAndGun(dt) {
             mp.hitBannerUntil = performance.now() + 700;
           }
           if (mp.ws && mp.ws.readyState === WebSocket.OPEN) {
-            mp.ws.send(JSON.stringify({ type: "hit", targetId: rid, damage: 20 }));
+            mp.ws.send(JSON.stringify({ type: "hit", targetId: rid, damage: 1 }));
           }
           mp.tracerCollection?.remove(t.pt);
           mp.tracers.splice(i, 1);
@@ -1740,7 +1768,7 @@ function updateMultiplayerAndGun(dt) {
 
   const hpEl = document.getElementById("hpVal");
   const hitsEl = document.getElementById("hitsVal");
-  if (hpEl) hpEl.textContent = String(mp.hp);
+  if (hpEl) hpEl.textContent = String(Math.round((mp.hp / MAX_BULLET_HP) * 100));
   if (hitsEl) hitsEl.textContent = String(mp.hits);
 
   mp.sendAccum += dt;

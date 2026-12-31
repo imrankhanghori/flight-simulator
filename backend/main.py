@@ -354,10 +354,20 @@ async def websocket_multiplayer(websocket: WebSocket, session_id: str):
                         await target["ws"].send_text(json.dumps({
                             "type": "damaged",
                             "by": room.get(player_id, {}).get("name", "PILOT"),
-                            "damage": int(msg.get("damage", 20)),
+                            "damage": int(msg.get("damage", 1)),
                         }))
                     except Exception:
                         pass
+
+            elif mtype == "defeated" and player_id:
+                await _broadcast_room(
+                    room_id,
+                    {
+                        "type": "defeated",
+                        "by": str(msg.get("by") or "PILOT")[:16],
+                        "victim": room.get(player_id, {}).get("name", "PILOT"),
+                    },
+                )
 
             elif mtype == "respawn" and player_id:
                 await _broadcast_room(
