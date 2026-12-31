@@ -562,8 +562,15 @@ function applyFreeLayer(index) {
     url: spec.url,
     credit: spec.credit,
     maximumLevel: spec.maxLevel,
+    tileWidth: 256,
+    tileHeight: 256,
   });
   activeImageryLayer = viewer.imageryLayers.addImageryProvider(provider);
+  activeImageryLayer.brightness = 1.04;
+  activeImageryLayer.contrast = 1.1;
+  activeImageryLayer.saturation = 1.08;
+  activeImageryLayer.minificationFilter = Cesium.TextureMinificationFilter.LINEAR_MIPMAP_LINEAR;
+  activeImageryLayer.magnificationFilter = Cesium.TextureMagnificationFilter.LINEAR;
   ui.mapLayerBtn.textContent = `MAP: ${spec.label}`;
   setBadge(spec.badge, "live");
 }
@@ -1314,12 +1321,17 @@ async function init() {
   };
 
   viewer = new Cesium.Viewer("cesiumContainer", viewerOptions);
+  viewer.resolutionScale = Math.min(window.devicePixelRatio || 1, 2);
+  viewer.scene.postProcessStages.fxaa.enabled = false;
+  viewer.scene.fog.enabled = true;
+  viewer.scene.fog.density = 0.0001;
   viewer.scene.globe.depthTestAgainstTerrain = false;
-  // Keep far & close map tiles in GPU/RAM memory longer so panning/zooming never reloads
-  viewer.scene.globe.tileCacheSize = 500;
+  // Force sharper high-res tiles from far & close and hold 800 tiles in memory
+  viewer.scene.globe.maximumScreenSpaceError = 1.1;
+  viewer.scene.globe.tileCacheSize = 800;
   viewer.scene.globe.preloadSiblings = true;
   viewer.scene.globe.preloadAncestors = true;
-  viewer.scene.globe.loadingDescendantLimit = 12;
+  viewer.scene.globe.loadingDescendantLimit = 24;
 
   if (config.hasApiKey) {
     try {

@@ -1,5 +1,5 @@
-const TILE_CACHE = "map-tiles-v1";
-const MAX_TILES = 1200;
+const TILE_CACHE = "map-tiles-v2";
+const MAX_TILES = 2500;
 
 const TILE_HOSTS = [
   "server.arcgisonline.com",
