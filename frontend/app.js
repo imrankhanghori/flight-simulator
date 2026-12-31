@@ -457,6 +457,12 @@ function setAircraftFromLocation(loc) {
   camState.dist = 31;
   camState.height = 7.4;
   camState.initialized = true;
+  if (typeof mp !== "undefined") {
+    mp.hp = MAX_BULLET_HP;
+    if (mp.ws && mp.ws.readyState === WebSocket.OPEN) {
+      mp.ws.send(JSON.stringify({ type: "respawn" }));
+    }
+  }
   updateJetTransform();
   updateCamera();
 }
@@ -1556,6 +1562,32 @@ async function ensureRemotePlayer(id, name) {
   return entry;
 }
 
+function spawnRemoteExplosion(pos) {
+  if (!viewer || !pos) return;
+  const start = performance.now();
+  const fireball = viewer.entities.add({
+    position: Cesium.Cartesian3.clone(pos),
+    ellipsoid: {
+      radii: new Cesium.CallbackProperty(() => {
+        const t = Math.min((performance.now() - start) / 1000, 1.5);
+        const r = 6 + t * 44;
+        return new Cesium.Cartesian3(r, r, r * 0.85);
+      }, false),
+      material: new Cesium.ColorMaterialProperty(
+        new Cesium.CallbackProperty(() => {
+          const t = Math.min((performance.now() - start) / 1000, 1.5);
+          const alpha = Math.max(0, 0.95 - t * 0.65);
+          const g = Math.max(0.12, 0.72 - t * 0.45);
+          return new Cesium.Color(1.0, g, 0.08, alpha);
+        }, false)
+      ),
+    },
+  });
+  setTimeout(() => {
+    try { viewer.entities.remove(fireball); } catch {}
+  }, 1600);
+}
+
 function removeRemotePlayer(id) {
   const entry = mp.remotes.get(id);
   if (!entry) return;
@@ -1663,6 +1695,22 @@ function connectMultiplayer(name) {
         hm.classList.remove("hidden");
         mp.hitBannerUntil = performance.now() + 2600;
       }
+      for (const remote of mp.remotes.values()) {
+        if (remote.name === msg.victim) {
+          if (!remote.crashed && remote.current) {
+            const p = Cesium.Cartesian3.fromDegrees(remote.current.lon, remote.current.lat, remote.current.alt);
+            spawnRemoteExplosion(p);
+          }
+          remote.crashed = true;
+          if (remote.model) remote.model.show = false;
+          if (remote.label) remote.label.show = false;
+        }
+      }
+    } else if (msg.type === "respawn") {
+      const remote = mp.remotes.get(msg.id);
+      if (remote) {
+        remote.crashed = false;
+      }
     }
   });
 }
@@ -1740,7 +1788,7 @@ function updateMultiplayerAndGun(dt) {
 
     if (t.isLocal) {
       for (const [rid, remote] of mp.remotes.entries()) {
-        if (!remote.current) continue;
+        if (!remote.current || remote.crashed) continue;
         const rPos = Cesium.Cartesian3.fromDegrees(remote.current.lon, remote.current.lat, remote.current.alt);
         if (pointToSegmentDistance(rPos, prevPos, t.pos) < 34) {
           mp.hits += 1;
@@ -1783,6 +1831,7 @@ function updateMultiplayerAndGun(dt) {
         pitch: state.pitchDeg,
         roll: state.rollDeg,
         speed: state.speedMs,
+        crashed: state.crashed,
       },
     }));
   }
@@ -1791,6 +1840,19 @@ function updateMultiplayerAndGun(dt) {
   const lerp = Math.min(1, dt * 12);
   for (const remote of mp.remotes.values()) {
     if (!remote.target || !remote.current) continue;
+
+    if (remote.target.crashed) {
+      if (!remote.crashed) {
+        const boomPos = Cesium.Cartesian3.fromDegrees(remote.current.lon, remote.current.lat, remote.current.alt);
+        spawnRemoteExplosion(boomPos);
+      }
+      remote.crashed = true;
+      if (remote.model) remote.model.show = false;
+      if (remote.label) remote.label.show = false;
+      continue;
+    } else if (remote.crashed && remote.target.crashed === false) {
+      remote.crashed = false;
+    }
 
     // Dead-reckoning: extrapolate target forward between packets so remote planes stay smooth & never freeze
     const ageSec = Math.min(0.6, Math.max(0, (nowMs - (remote.lastPacketAt || nowMs)) / 1000));
