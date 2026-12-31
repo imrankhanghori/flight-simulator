@@ -998,3 +998,48 @@ kbd {
 .remote-tag.hidden {
   display: none;
 }
+
+/* Tactical 100km North Radar (bottom-right) */
+.radar-wrap {
+  position: fixed;
+  right: 14px;
+  bottom: 46px;
+  z-index: 26;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 6px;
+  background: var(--hud-bg);
+  border: 1px solid var(--hud-border);
+  border-radius: 50%;
+  backdrop-filter: blur(8px);
+  pointer-events: none;
+}
+
+#radarCanvas {
+  display: block;
+  border-radius: 50%;
+}
+
+.radar-caption {
+  position: absolute;
+  bottom: -14px;
+  font-size: 0.56rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  color: var(--text-dim);
+}
+
+@media (pointer: coarse), (max-width: 900px) {
+  .radar-wrap {
+    top: 132px;
+    right: 8px;
+    bottom: auto;
+    padding: 4px;
+  }
+  #radarCanvas {
+    width: 82px;
+    height: 82px;
+  }
+}

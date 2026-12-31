@@ -1313,6 +1313,106 @@ function updateHud() {
     ui.compassHeading.textContent = `${String(hdgRounded).padStart(3, "0")}°`;
     ui.compassCardinal.textContent = getCardinalString(state.headingDeg);
   }
+
+  drawRadar();
+}
+
+const RADAR_RANGE_M = 100000; // 100 km range
+
+function drawRadar() {
+  const canvas = document.getElementById("radarCanvas");
+  if (!canvas || !state.position) return;
+  const ctx = canvas.getContext("2d");
+  const w = canvas.width;
+  const h = canvas.height;
+  const cx = w / 2;
+  const cy = h / 2;
+  const r = w / 2 - 4;
+
+  ctx.clearRect(0, 0, w, h);
+
+  // Dark circular radar background
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.fillStyle = "rgba(5, 16, 22, 0.88)";
+  ctx.fill();
+  ctx.strokeStyle = "rgba(77, 255, 184, 0.5)";
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  // Concentric range rings (50 km, 100 km) & crosshair
+  ctx.strokeStyle = "rgba(77, 255, 184, 0.16)";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r * 0.5, 0, Math.PI * 2);
+  ctx.moveTo(cx - r, cy);
+  ctx.lineTo(cx + r, cy);
+  ctx.moveTo(cx, cy - r);
+  ctx.lineTo(cx, cy + r);
+  ctx.stroke();
+
+  // Subtle rotating radar sweep arc
+  const sweep = (performance.now() / 850) % (Math.PI * 2);
+  ctx.beginPath();
+  ctx.moveTo(cx, cy);
+  ctx.arc(cx, cy, r, sweep, sweep + 0.42);
+  ctx.closePath();
+  ctx.fillStyle = "rgba(77, 255, 184, 0.11)";
+  ctx.fill();
+
+  // Rotating North (N) marker relative to aircraft heading
+  const northRad = (-state.headingDeg - 90) * DEG2RAD;
+  const nx = cx + Math.cos(northRad) * (r - 11);
+  const ny = cy + Math.sin(northRad) * (r - 11);
+  ctx.fillStyle = "#5ce1ff";
+  ctx.font = "900 11px Segoe UI, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText("N", nx, ny);
+
+  // Enemy multiplayer red dots within 100 km (disappear immediately on crash/death)
+  if (typeof mp !== "undefined" && mp.remotes && mp.remotes.size > 0) {
+    const myCarto = Cesium.Cartographic.fromCartesian(state.position);
+    const myLat = Cesium.Math.toDegrees(myCarto.latitude);
+    const myLon = Cesium.Math.toDegrees(myCarto.longitude);
+    const cosMyLat = Math.max(0.2, Math.cos(myLat * DEG2RAD));
+    const hdgRad = state.headingDeg * DEG2RAD;
+    const cosH = Math.cos(hdgRad);
+    const sinH = Math.sin(hdgRad);
+    const usableR = r - 7;
+
+    for (const remote of mp.remotes.values()) {
+      if (!remote.current || remote.crashed) continue;
+      const dEast = (remote.current.lon - myLon) * 111000 * cosMyLat;
+      const dNorth = (remote.current.lat - myLat) * 111000;
+      const distM = Math.hypot(dEast, dNorth);
+      if (distM > RADAR_RANGE_M) continue;
+
+      // Rotate into heading-up radar coordinates (+Y = ahead / top of circle)
+      const rightM = dEast * cosH - dNorth * sinH;
+      const fwdM = dEast * sinH + dNorth * cosH;
+      const px = cx + (rightM / RADAR_RANGE_M) * usableR;
+      const py = cy - (fwdM / RADAR_RANGE_M) * usableR;
+
+      ctx.beginPath();
+      ctx.arc(px, py, 4.2, 0, Math.PI * 2);
+      ctx.fillStyle = "#ff3b30";
+      ctx.fill();
+      ctx.strokeStyle = "rgba(255, 190, 185, 0.85)";
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+  }
+
+  // Own aircraft green triangle in center pointing up
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - 7);
+  ctx.lineTo(cx - 4.8, cy + 5.5);
+  ctx.lineTo(cx, cy + 2.5);
+  ctx.lineTo(cx + 4.8, cy + 5.5);
+  ctx.closePath();
+  ctx.fillStyle = "#4dffb8";
+  ctx.fill();
 }
 
 async function init() {

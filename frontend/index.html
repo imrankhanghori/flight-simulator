@@ -8,7 +8,7 @@
     rel="stylesheet"
     href="https://cesium.com/downloads/cesiumjs/releases/1.124/Build/Cesium/Widgets/widgets.css"
   />
-  <link rel="stylesheet" href="/styles.css?v=5" />
+  <link rel="stylesheet" href="/styles.css?v=6" />
 </head>
 <body>
   <div id="cesiumContainer"></div>
@@ -144,6 +144,12 @@
     </div>
   </div>
 
+  <!-- Tactical 100km Multiplayer Radar (bottom-right) -->
+  <div class="radar-wrap" aria-label="100km North radar">
+    <canvas id="radarCanvas" width="124" height="124"></canvas>
+    <div class="radar-caption">100 KM</div>
+  </div>
+
   <!-- Bottom Controls Guide -->
   <footer class="controls-bar">
     <span><kbd>W</kbd>/<kbd>S</kbd> or <kbd>↑</kbd>/<kbd>↓</kbd> Pitch</span>
@@ -158,6 +164,6 @@
   </footer>
 
   <script src="https://cesium.com/downloads/cesiumjs/releases/1.124/Build/Cesium/Cesium.js"></script>
-  <script src="/app.js?v=30"></script>
+  <script src="/app.js?v=31"></script>
 </body>
 </html>
