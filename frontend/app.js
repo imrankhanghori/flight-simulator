@@ -1370,7 +1370,7 @@ function drawRadar() {
   ctx.textBaseline = "middle";
   ctx.fillText("N", nx, ny);
 
-  // Enemy multiplayer red dots with pilot names, intercept line to nearest, and rim indicator beyond 100 km
+  // Enemy multiplayer red dots within 100 km (disappear immediately on crash/death)
   if (typeof mp !== "undefined" && mp.remotes && mp.remotes.size > 0) {
     const myCarto = Cesium.Cartographic.fromCartesian(state.position);
     const myLat = Cesium.Math.toDegrees(myCarto.latitude);
@@ -1379,87 +1379,29 @@ function drawRadar() {
     const hdgRad = state.headingDeg * DEG2RAD;
     const cosH = Math.cos(hdgRad);
     const sinH = Math.sin(hdgRad);
-    const usableR = r - 9;
-
-    let nearest = null;
-    const blips = [];
+    const usableR = r - 7;
 
     for (const remote of mp.remotes.values()) {
       if (!remote.current || remote.crashed) continue;
       const dEast = (remote.current.lon - myLon) * 111000 * cosMyLat;
       const dNorth = (remote.current.lat - myLat) * 111000;
       const distM = Math.hypot(dEast, dNorth);
+      if (distM > RADAR_RANGE_M) continue;
 
+      // Rotate into heading-up radar coordinates (+Y = ahead / top of circle)
       const rightM = dEast * cosH - dNorth * sinH;
       const fwdM = dEast * sinH + dNorth * cosH;
-      const outOfRange = distM > RADAR_RANGE_M;
-      const scale = outOfRange ? usableR / Math.max(1, distM) : usableR / RADAR_RANGE_M;
-      const px = cx + rightM * scale;
-      const py = cy - fwdM * scale;
+      const px = cx + (rightM / RADAR_RANGE_M) * usableR;
+      const py = cy - (fwdM / RADAR_RANGE_M) * usableR;
 
-      const blip = { name: remote.name, px, py, distM, outOfRange, angle: Math.atan2(-fwdM, rightM) };
-      blips.push(blip);
-      if (!nearest || distM < nearest.distM) nearest = blip;
-    }
-
-    // Subtle dashed intercept guide line to the nearest alive player
-    if (nearest) {
-      ctx.save();
-      ctx.setLineDash([3, 3]);
       ctx.beginPath();
-      ctx.moveTo(cx, cy);
-      ctx.lineTo(nearest.px, nearest.py);
-      ctx.strokeStyle = "rgba(255, 82, 71, 0.52)";
-      ctx.lineWidth = 1.2;
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    for (const b of blips) {
-      ctx.beginPath();
-      if (b.outOfRange) {
-        // Directional arrow on rim if player is beyond 100 km
-        const ax = b.px;
-        const ay = b.py;
-        const tipX = ax + Math.cos(b.angle) * 4;
-        const tipY = ay + Math.sin(b.angle) * 4;
-        ctx.moveTo(tipX, tipY);
-        ctx.lineTo(ax + Math.cos(b.angle + 2.3) * 5, ay + Math.sin(b.angle + 2.3) * 5);
-        ctx.lineTo(ax + Math.cos(b.angle - 2.3) * 5, ay + Math.sin(b.angle - 2.3) * 5);
-        ctx.closePath();
-      } else {
-        ctx.arc(b.px, b.py, 4.6, 0, Math.PI * 2);
-      }
+      ctx.arc(px, py, 4.2, 0, Math.PI * 2);
       ctx.fillStyle = "#ff3b30";
       ctx.fill();
-      ctx.strokeStyle = "rgba(255, 220, 215, 0.92)";
+      ctx.strokeStyle = "rgba(255, 190, 185, 0.85)";
       ctx.lineWidth = 1;
       ctx.stroke();
-
-      // Tiny crisp pilot name right beside the red dot
-      ctx.font = "700 9px Segoe UI, sans-serif";
-      ctx.fillStyle = "#ffe5e3";
-      ctx.textAlign = b.px > cx ? "right" : "left";
-      ctx.textBaseline = "middle";
-      const labelX = b.px > cx ? b.px - 7 : b.px + 7;
-      ctx.fillText(b.name.slice(0, 6), labelX, b.py);
     }
-
-    // Nearest enemy readout on radar rim label
-    const cap = document.querySelector(".radar-caption");
-    if (cap) {
-      if (nearest) {
-        const dTxt = nearest.distM >= 1000
-          ? `${(nearest.distM / 1000).toFixed(1)} KM`
-          : `${Math.round(nearest.distM)} M`;
-        cap.textContent = `${nearest.name} · ${dTxt}`;
-      } else {
-        cap.textContent = "100 KM";
-      }
-    }
-  } else {
-    const cap = document.querySelector(".radar-caption");
-    if (cap) cap.textContent = "100 KM";
   }
 
   // Own aircraft green triangle in center pointing up
