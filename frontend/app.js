@@ -1194,6 +1194,9 @@ function updateHud() {
 async function init() {
   initCompassTape();
   initTouchControls();
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("/sw.js").catch(() => {});
+  }
   try {
     const res = await fetch("/api/config");
     config = await res.json();
@@ -1227,6 +1230,11 @@ async function init() {
 
   viewer = new Cesium.Viewer("cesiumContainer", viewerOptions);
   viewer.scene.globe.depthTestAgainstTerrain = false;
+  // Keep far & close map tiles in GPU/RAM memory longer so panning/zooming never reloads
+  viewer.scene.globe.tileCacheSize = 500;
+  viewer.scene.globe.preloadSiblings = true;
+  viewer.scene.globe.preloadAncestors = true;
+  viewer.scene.globe.loadingDescendantLimit = 12;
 
   if (config.hasApiKey) {
     try {
