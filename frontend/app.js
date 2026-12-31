@@ -443,6 +443,14 @@ function setAircraftFromLocation(loc) {
   state.crashed = false;
   state.crashTime = 0;
   state.crashPos = null;
+  phys.accum = 0;
+  phys.pitchRate = 0;
+  phys.rollRate = 0;
+  phys.yawRate = 0;
+  phys.aoaDeg = 2.0;
+  phys.gForce = 1.0;
+  phys.fuelKg = PHYS_FUEL_CAP;
+  phys.stalling = false;
   camState.headingDeg = state.headingDeg;
   camState.pitchDeg = 0;
   camState.rollDeg = 0;
@@ -1054,8 +1062,48 @@ function initTouchControls() {
   bindHold(btnAb, "afterburner");
 }
 
+const PHYS_FIXED_DT = 1 / 120;
+const PHYS_GRAVITY = 9.80665;
+const PHYS_SEA_RHO = 1.225;
+const PHYS_MASS_KG = 18400;
+const PHYS_WING_AREA = 62.0;
+const PHYS_MAX_THRUST = 175000;
+const PHYS_AB_THRUST = 265000;
+const PHYS_FUEL_CAP = 9400;
+
+const phys = {
+  accum: 0,
+  pitchRate: 0,
+  rollRate: 0,
+  yawRate: 0,
+  aoaDeg: 2.0,
+  gForce: 1.0,
+  mach: 0.63,
+  airDensity: PHYS_SEA_RHO,
+  fuelKg: PHYS_FUEL_CAP,
+  stalling: false,
+  timeSec: 0,
+  windMs: 4.5,
+  windDirDeg: 240,
+  turbulence: 0.12,
+  hpr: new Cesium.HeadingPitchRoll(),
+  frame: new Cesium.Matrix4(),
+  vec: new Cesium.Cartesian3(),
+  disp: new Cesium.Cartesian3(),
+  carto: new Cesium.Cartographic(),
+};
+
 function stepPhysics(dt) {
-  // Combine keyboard and mobile touch inputs
+  phys.accum += Math.min(dt, 0.05);
+  let steps = 0;
+  while (phys.accum >= PHYS_FIXED_DT && steps < 8) {
+    stepPhysicsFixed(PHYS_FIXED_DT);
+    phys.accum -= PHYS_FIXED_DT;
+    steps += 1;
+  }
+}
+
+function stepPhysicsFixed(dt) {
   const keyPitch =
     (keys.has("KeyS") || keys.has("ArrowDown") ? 1 : 0) -
     (keys.has("KeyW") || keys.has("ArrowUp") ? 1 : 0);
@@ -1072,90 +1120,127 @@ function stepPhysics(dt) {
   if (keys.has("ControlLeft") || keys.has("ControlRight") || touchInput.throttleDown) {
     state.throttle = Math.max(0.15, state.throttle - 0.5 * dt);
   }
-  state.afterburner = keys.has("Space") || touchInput.afterburner;
+  state.afterburner = (keys.has("Space") || touchInput.afterburner) && phys.fuelKg > 1;
 
-  // Attitude rates (deg/s)
-  const pitchRate = 42;
-  const rollRate = 78;
-  const yawRate = 32;
+  Cesium.Cartographic.fromCartesian(state.position, undefined, phys.carto);
+  const altM = Math.max(0, phys.carto.height);
+  const rho = PHYS_SEA_RHO * Math.exp(-Math.min(altM, 30000) / 8500);
+  const tempK = Math.max(216.65, 288.15 - 0.0065 * Math.min(altM, 11000));
+  const speedOfSound = Math.sqrt(1.4 * 287.05 * tempK);
+  phys.airDensity = rho;
 
-  state.pitchDeg = Cesium.Math.clamp(
-    state.pitchDeg + pitchInput * pitchRate * dt,
-    -75,
-    75
-  );
-  state.rollDeg = Cesium.Math.clamp(
-    state.rollDeg + rollInput * rollRate * dt,
-    -82,
-    82
-  );
+  const vAir = Math.max(10, state.speedMs);
+  const totalMass = PHYS_MASS_KG + phys.fuelKg * 0.65;
+  const q = 0.5 * rho * vAir * vAir;
+  const ctrlAuth = Cesium.Math.clamp(0.35 + (vAir / 160) * 0.65, 0.3, 1.15);
 
-  // Subtle self-leveling when no roll/pitch input is pressed
-  if (rollInput === 0) {
-    state.rollDeg *= Math.pow(0.45, dt);
+  const turbPitch = Math.sin(phys.timeSec * 5.7) * phys.turbulence * 2.0;
+  const turbRoll = Math.cos(phys.timeSec * 4.3) * phys.turbulence * 2.6;
+
+  const targetPitchRate = pitchInput * 46 * ctrlAuth + turbPitch;
+  const targetRollRate = rollInput * 84 * ctrlAuth + turbRoll;
+  const bankTurnRate = Math.sin(state.rollDeg * DEG2RAD) * Cesium.Math.clamp(vAir / 120, 0.35, 1.35) * 32;
+  const targetYawRate = bankTurnRate + yawInput * 28 * ctrlAuth;
+
+  phys.pitchRate += (targetPitchRate - phys.pitchRate) * Math.min(1, 8.2 * dt);
+  phys.rollRate += (targetRollRate - phys.rollRate) * Math.min(1, 8.2 * dt);
+  phys.yawRate += (targetYawRate - phys.yawRate) * Math.min(1, 6.2 * dt);
+
+  state.pitchDeg = Cesium.Math.clamp(state.pitchDeg + phys.pitchRate * dt, -80, 80);
+  state.rollDeg = Cesium.Math.clamp(state.rollDeg + phys.rollRate * dt, -86, 86);
+  state.headingDeg = (state.headingDeg + phys.yawRate * dt + 360) % 360;
+
+  if (Math.abs(rollInput) < 0.02) {
+    state.rollDeg *= Math.pow(0.5, dt);
   }
-  if (pitchInput === 0) {
-    state.pitchDeg *= Math.pow(0.85, dt);
+  if (Math.abs(pitchInput) < 0.02) {
+    state.pitchDeg *= Math.pow(0.86, dt);
   }
 
-  // Natural bank-to-turn heading change
-  const bankTurnRate = Math.sin(state.rollDeg * DEG2RAD) * 42;
-  state.headingDeg =
-    (state.headingDeg + (bankTurnRate + yawInput * yawRate) * dt + 360) % 360;
-
-  // Airspeed target based on throttle + afterburner
-  const baseMinSpeed = 85; // ~165 kts
-  const maxMilSpeed = 340; // ~660 kts
-  const afterburnerSpeed = 520; // ~1010 kts
-  const targetSpeed = state.afterburner
-    ? afterburnerSpeed
-    : baseMinSpeed + state.throttle * (maxMilSpeed - baseMinSpeed);
-
-  const accelRate = state.afterburner ? 2.2 : 1.1;
-  state.speedMs += (targetSpeed - state.speedMs) * Math.min(1, accelRate * dt);
-
-  // Move aircraft forward along its local +X nose vector
-  const hpr = new Cesium.HeadingPitchRoll(
-    getCesiumHeadingRad(state.headingDeg),
-    state.pitchDeg * DEG2RAD,
-    state.rollDeg * DEG2RAD
+  const baseAoa = Cesium.Math.clamp(
+    2.2 + pitchInput * 11.5 + (1 - Math.cos(state.rollDeg * DEG2RAD)) * 4.2,
+    -10,
+    25
   );
-  const frame = Cesium.Transforms.headingPitchRollToFixedFrame(
+  phys.aoaDeg += (baseAoa - phys.aoaDeg) * Math.min(1, 5.2 * dt);
+
+  phys.stalling = phys.aoaDeg > 17.8 || state.speedMs < 72;
+  if (phys.stalling) {
+    state.pitchDeg = Math.max(-42, state.pitchDeg - 20 * dt);
+  }
+
+  const cl = phys.stalling ? 0.55 : Cesium.Math.clamp(0.095 * phys.aoaDeg, -0.75, 1.8);
+  const liftN = q * PHYS_WING_AREA * cl;
+  const cd = 0.018 + (cl * cl) / (Math.PI * 3.8 * 0.8);
+  const dragN = q * PHYS_WING_AREA * cd;
+
+  const altThrustFactor = Math.pow(rho / PHYS_SEA_RHO, 0.6);
+  const thrustBase = phys.fuelKg > 0
+    ? (state.afterburner ? PHYS_AB_THRUST : PHYS_MAX_THRUST * state.throttle)
+    : 0;
+  const thrustN = thrustBase * altThrustFactor;
+
+  const gravitySin = PHYS_GRAVITY * Math.sin(state.pitchDeg * DEG2RAD);
+  const accel = (thrustN - dragN) / totalMass - gravitySin;
+  state.speedMs = Cesium.Math.clamp(state.speedMs + accel * dt, 45, 580);
+  phys.mach = state.speedMs / speedOfSound;
+
+  const weightN = totalMass * PHYS_GRAVITY;
+  phys.gForce = Cesium.Math.clamp(
+    Math.max(liftN / weightN, 1 / Math.max(0.2, Math.cos(state.rollDeg * DEG2RAD))) + pitchInput * 1.4,
+    -2.5,
+    9.0
+  );
+
+  if (phys.fuelKg > 0) {
+    const burn = 0.25 + state.throttle * 1.35 + (state.afterburner ? 3.8 : 0);
+    phys.fuelKg = Math.max(0, phys.fuelKg - burn * dt);
+  }
+
+  phys.hpr.heading = getCesiumHeadingRad(state.headingDeg);
+  phys.hpr.pitch = state.pitchDeg * DEG2RAD;
+  phys.hpr.roll = state.rollDeg * DEG2RAD;
+  Cesium.Transforms.headingPitchRollToFixedFrame(
     state.position,
-    hpr
+    phys.hpr,
+    undefined,
+    undefined,
+    phys.frame
   );
-  const forwardWorld = Cesium.Matrix4.multiplyByPointAsVector(
-    frame,
-    new Cesium.Cartesian3(1, 0, 0),
-    new Cesium.Cartesian3()
-  );
-  Cesium.Cartesian3.normalize(forwardWorld, forwardWorld);
 
-  const displacement = Cesium.Cartesian3.multiplyByScalar(
-    forwardWorld,
-    state.speedMs * dt,
-    new Cesium.Cartesian3()
-  );
-  const prevCarto = Cesium.Cartographic.fromCartesian(state.position);
-  Cesium.Cartesian3.add(state.position, displacement, state.position);
-  const nextCarto = Cesium.Cartographic.fromCartesian(state.position);
+  Cesium.Matrix4.multiplyByPointAsVector(phys.frame, Cesium.Cartesian3.UNIT_X, phys.vec);
+  Cesium.Cartesian3.normalize(phys.vec, phys.vec);
 
-  state.verticalSpeedMs = (nextCarto.height - prevCarto.height) / Math.max(dt, 0.001);
+  const windRad = (phys.windDirDeg - state.headingDeg) * DEG2RAD;
+  const gsForward = Math.max(20, state.speedMs - phys.windMs * Math.cos(windRad) * 0.35);
+  const prevHeight = phys.carto.height;
 
-  // Sample terrain / ground height (falls back to sea level 0m when flat globe)
-  const sampledHeight = viewer.scene.globe.getHeight(nextCarto);
+  Cesium.Cartesian3.multiplyByScalar(phys.vec, gsForward * dt, phys.disp);
+  Cesium.Cartesian3.add(state.position, phys.disp, state.position);
+
+  const crosswind = phys.windMs * Math.sin(windRad) * 0.16;
+  if (Math.abs(crosswind) > 0.01) {
+    Cesium.Matrix4.multiplyByPointAsVector(phys.frame, Cesium.Cartesian3.UNIT_Y, phys.vec);
+    Cesium.Cartesian3.multiplyByScalar(phys.vec, crosswind * dt, phys.disp);
+    Cesium.Cartesian3.add(state.position, phys.disp, state.position);
+  }
+
+  Cesium.Cartographic.fromCartesian(state.position, undefined, phys.carto);
+  state.verticalSpeedMs = (phys.carto.height - prevHeight) / dt;
+  phys.timeSec += dt;
+
+  const sampledHeight = viewer.scene.globe.getHeight(phys.carto);
   state.groundAlt = Number.isFinite(sampledHeight) ? sampledHeight : 0;
 
-  // Crash when aircraft hits ground or water!
-  if (nextCarto.height <= state.groundAlt + 3) {
-    triggerCrash(state.speedMs, state.verticalSpeedMs, nextCarto);
+  if (phys.carto.height <= state.groundAlt + 3) {
+    triggerCrash(state.speedMs, state.verticalSpeedMs, phys.carto);
   }
 }
 
 function updateHud() {
   const carto = Cesium.Cartographic.fromCartesian(state.position);
   const knots = Math.round(state.speedMs * MS_TO_KTS);
-  const mach = (state.speedMs / 340.3).toFixed(2);
+  const mach = phys.mach.toFixed(2);
   const throttlePct = Math.round(state.throttle * 100);
 
   ui.speedVal.textContent = knots;
