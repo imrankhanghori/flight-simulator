@@ -1536,9 +1536,14 @@ function fireLocalGun() {
 async function ensureRemotePlayer(id, name) {
   if (mp.remotes.has(id)) {
     const existing = mp.remotes.get(id);
-    if (name && existing.label) existing.label.label.text = name;
+    if (name) existing.name = name;
     return existing;
   }
+  const tagEl = document.createElement("div");
+  tagEl.className = "remote-tag hidden";
+  tagEl.textContent = name || "PILOT";
+  document.body.appendChild(tagEl);
+
   const entry = {
     id,
     name: name || "PILOT",
@@ -1546,25 +1551,9 @@ async function ensureRemotePlayer(id, name) {
     current: null,
     model: null,
     label: null,
+    tagEl,
   };
   mp.remotes.set(id, entry);
-
-  entry.label = viewer.entities.add({
-    position: state.position,
-    label: {
-      text: entry.name,
-      font: "700 12px Segoe UI, sans-serif",
-      fillColor: Cesium.Color.fromCssColorString("#5ce1ff"),
-      style: Cesium.LabelStyle.FILL,
-      showBackground: true,
-      backgroundColor: Cesium.Color.fromCssColorString("#070e14").withAlpha(0.78),
-      backgroundPadding: new Cesium.Cartesian2(8, 4),
-      verticalOrigin: Cesium.VerticalOrigin.BOTTOM,
-      eyeOffset: new Cesium.Cartesian3(0, 5.2, 0),
-      disableDepthTestDistance: Number.POSITIVE_INFINITY,
-    },
-    show: false,
-  });
 
   if (config.modelUrl) {
     try {
@@ -1573,11 +1562,14 @@ async function ensureRemotePlayer(id, name) {
         url: `${config.modelUrl}?v=mp`,
         modelMatrix: Cesium.Matrix4.IDENTITY,
         scale: isUser ? 3.8 : 1.0,
-        minimumPixelSize: 48,
-        maximumScale: 60,
+        minimumPixelSize: 64,
+        maximumScale: 80,
         forwardAxis: Cesium.Axis.Z,
         upAxis: Cesium.Axis.Y,
         shadows: Cesium.ShadowMode.DISABLED,
+        imageBasedLighting: new Cesium.ImageBasedLighting({
+          imageBasedLightingFactor: new Cesium.Cartesian2(1.3, 1.0),
+        }),
       });
       m.readyEvent.addEventListener(() => {
         const r = m.boundingSphere?.radius || 0;
@@ -1623,6 +1615,7 @@ function removeRemotePlayer(id) {
   if (!entry) return;
   if (entry.model) viewer.scene.primitives.remove(entry.model);
   if (entry.label) viewer.entities.remove(entry.label);
+  if (entry.tagEl) entry.tagEl.remove();
   mp.remotes.delete(id);
 }
 
@@ -1737,7 +1730,7 @@ function connectMultiplayer(name) {
           }
           remote.crashed = true;
           if (remote.model) remote.model.show = false;
-          if (remote.label) remote.label.show = false;
+          if (remote.tagEl) remote.tagEl.classList.add("hidden");
         }
       }
     } else if (msg.type === "respawn") {
@@ -1896,7 +1889,7 @@ function updateMultiplayerAndGun(dt) {
       }
       remote.crashed = true;
       if (remote.model) remote.model.show = false;
-      if (remote.label) remote.label.show = false;
+      if (remote.tagEl) remote.tagEl.classList.add("hidden");
       continue;
     } else if (remote.crashed && remote.target.crashed === false) {
       remote.crashed = false;
@@ -1928,10 +1921,6 @@ function updateMultiplayerAndGun(dt) {
     remote.current.roll += (remote.target.roll - remote.current.roll) * lerp;
 
     const pos = Cesium.Cartesian3.fromDegrees(remote.current.lon, remote.current.lat, remote.current.alt);
-    if (remote.label) {
-      remote.label.position = pos;
-      remote.label.show = true;
-    }
     if (remote.model) {
       const hpr = new Cesium.HeadingPitchRoll(
         getCesiumHeadingRad(remote.current.hdg),
@@ -1946,6 +1935,21 @@ function updateMultiplayerAndGun(dt) {
       remote.model.show = true;
     }
 
+    if (remote.tagEl) {
+      const distM = state.position ? Cesium.Cartesian3.distance(state.position, pos) : 0;
+      const distTxt = distM >= 1000 ? `${(distM / 1000).toFixed(1)}km` : `${Math.round(distM)}m`;
+      const screen = Cesium.SceneTransforms.worldToWindowCoordinates(viewer.scene, pos);
+      const onScreen = screen && screen.x > -40 && screen.x < window.innerWidth + 40 && screen.y > -40 && screen.y < window.innerHeight + 40;
+      if (onScreen && !remote.crashed) {
+        remote.tagEl.textContent = `${remote.name} · ${distTxt}`;
+        remote.tagEl.style.left = `${screen.x.toFixed(1)}px`;
+        remote.tagEl.style.top = `${Math.max(24, screen.y - 26).toFixed(1)}px`;
+        remote.tagEl.classList.remove("hidden");
+      } else {
+        remote.tagEl.classList.add("hidden");
+      }
+    }
+
     // Mid-air plane-to-plane collision -> BOTH planes blast & destroy!
     if (
       !state.crashed &&
@@ -1957,7 +1961,7 @@ function updateMultiplayerAndGun(dt) {
       spawnRemoteExplosion(pos);
       remote.crashed = true;
       if (remote.model) remote.model.show = false;
-      if (remote.label) remote.label.show = false;
+      if (remote.tagEl) remote.tagEl.classList.add("hidden");
       if (mp.ws && mp.ws.readyState === WebSocket.OPEN) {
         mp.ws.send(JSON.stringify({ type: "collided", targetId: remote.id }));
       }
