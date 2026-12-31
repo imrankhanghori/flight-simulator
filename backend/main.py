@@ -1,8 +1,11 @@
 import os
+import json
+import secrets
 from pathlib import Path
+from typing import Dict
 import requests
 from dotenv import load_dotenv
-from fastapi import FastAPI, Query
+from fastapi import FastAPI, Query, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -118,6 +121,9 @@ def health():
     return {"status": "ok", "service": "SkyStrike"}
 
 
+DEFAULT_SESSION_ID = f"FS-{secrets.randbelow(9000) + 1000}"
+
+
 @app.get("/api/config")
 def get_config():
     raw_key = os.getenv("GOOGLE_MAPS_API_KEY", "").strip()
@@ -140,6 +146,7 @@ def get_config():
         "defaultLocation": LOCATIONS[0],
         "locations": LOCATIONS,
         "modelUrl": model_url,
+        "defaultSessionId": DEFAULT_SESSION_ID,
     }
 
 
@@ -259,6 +266,119 @@ def search_places(q: str = Query(..., min_length=2, max_length=120)):
         errors.append(f"nominatim: {exc}")
 
     return {"results": [], "error": "; ".join(errors) if errors else None}
+
+
+# Lightweight in-memory WebSocket rooms keyed by session_id
+ROOMS: Dict[str, Dict[str, dict]] = {}
+
+
+async def _broadcast_room(session_id: str, message: dict, exclude_id: str = ""):
+    room = ROOMS.get(session_id)
+    if not room:
+        return
+    dead = []
+    payload = json.dumps(message)
+    for pid, info in list(room.items()):
+        if pid == exclude_id:
+            continue
+        try:
+            await info["ws"].send_text(payload)
+        except Exception:
+            dead.append(pid)
+    for pid in dead:
+        room.pop(pid, None)
+
+
+@app.websocket("/ws/{session_id}")
+async def websocket_multiplayer(websocket: WebSocket, session_id: str):
+    await websocket.accept()
+    room_id = "".join(ch for ch in session_id.upper().strip() if ch.isalnum() or ch in "-_")[:20] or "PUBLIC"
+    room = ROOMS.setdefault(room_id, {})
+    player_id = None
+
+    try:
+        while True:
+            raw = await websocket.receive_text()
+            msg = json.loads(raw)
+            mtype = msg.get("type")
+
+            if mtype == "join":
+                player_id = str(msg.get("id") or id(websocket))[:24]
+                name = str(msg.get("name") or "PILOT").strip()[:16] or "PILOT"
+                room[player_id] = {"ws": websocket, "name": name, "state": None}
+                existing = [
+                    {"id": pid, "name": p["name"], "state": p["state"]}
+                    for pid, p in room.items()
+                    if pid != player_id
+                ]
+                await websocket.send_text(json.dumps({
+                    "type": "welcome",
+                    "sessionId": room_id,
+                    "id": player_id,
+                    "count": len(room),
+                    "players": existing,
+                }))
+                await _broadcast_room(
+                    room_id,
+                    {"type": "player_joined", "id": player_id, "name": name, "count": len(room)},
+                    exclude_id=player_id,
+                )
+
+            elif mtype == "state" and player_id and player_id in room:
+                st = msg.get("state")
+                room[player_id]["state"] = st
+                await _broadcast_room(
+                    room_id,
+                    {"type": "state", "id": player_id, "name": room[player_id]["name"], "state": st},
+                    exclude_id=player_id,
+                )
+
+            elif mtype == "fire" and player_id:
+                await _broadcast_room(
+                    room_id,
+                    {
+                        "type": "fire",
+                        "id": player_id,
+                        "name": room.get(player_id, {}).get("name", "PILOT"),
+                        "pos": msg.get("pos"),
+                        "vel": msg.get("vel"),
+                    },
+                    exclude_id=player_id,
+                )
+
+            elif mtype == "hit" and player_id:
+                target_id = msg.get("targetId")
+                target = room.get(target_id)
+                if target:
+                    try:
+                        await target["ws"].send_text(json.dumps({
+                            "type": "damaged",
+                            "by": room.get(player_id, {}).get("name", "PILOT"),
+                            "damage": int(msg.get("damage", 20)),
+                        }))
+                    except Exception:
+                        pass
+
+            elif mtype == "respawn" and player_id:
+                await _broadcast_room(
+                    room_id,
+                    {"type": "respawn", "id": player_id},
+                    exclude_id=player_id,
+                )
+
+    except WebSocketDisconnect:
+        pass
+    except Exception:
+        pass
+    finally:
+        if player_id and room_id in ROOMS and player_id in ROOMS[room_id]:
+            ROOMS[room_id].pop(player_id, None)
+            await _broadcast_room(
+                room_id,
+                {"type": "player_left", "id": player_id, "count": len(ROOMS[room_id])},
+            )
+            if not ROOMS[room_id]:
+                ROOMS.pop(room_id, None)
 
 
 app.mount("/", StaticFiles(directory=str(FRONTEND_DIR), html=True), name="frontend")

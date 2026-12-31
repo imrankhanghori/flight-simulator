@@ -837,3 +837,139 @@ kbd {
     font-size: 1.1rem;
   }
 }
+
+/* Multiplayer Session Badge */
+.session-badge {
+  cursor: pointer;
+  border-color: rgba(255, 190, 59, 0.65);
+  color: var(--hud-amber);
+  background: rgba(45, 28, 4, 0.55);
+  font-weight: 800;
+}
+
+.session-badge:hover {
+  border-color: var(--hud-green);
+  color: var(--hud-green);
+}
+
+/* Pilot Callsign & Multiplayer Session Lobby Overlay */
+.lobby-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(4, 10, 16, 0.72);
+  backdrop-filter: blur(8px);
+}
+
+.lobby-card {
+  width: min(92vw, 390px);
+  padding: 26px 28px;
+  border-radius: 14px;
+  background: rgba(8, 18, 26, 0.94);
+  border: 1px solid var(--hud-border);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.6);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.lobby-title {
+  text-align: center;
+  font-size: 1.25rem;
+  font-weight: 900;
+  letter-spacing: 0.16em;
+  color: var(--hud-green);
+}
+
+.lobby-sub {
+  text-align: center;
+  font-size: 0.68rem;
+  letter-spacing: 0.12em;
+  color: var(--text-dim);
+  margin-top: -8px;
+}
+
+.lobby-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 0.66rem;
+  letter-spacing: 0.1em;
+  color: var(--hud-cyan);
+  font-weight: 700;
+}
+
+.lobby-field input {
+  background: rgba(12, 26, 38, 0.95);
+  color: #e8fff6;
+  border: 1px solid var(--hud-border);
+  border-radius: 8px;
+  padding: 9px 12px;
+  font-size: 0.88rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  outline: none;
+  width: 100%;
+}
+
+.lobby-field input:focus {
+  border-color: var(--hud-green);
+  box-shadow: 0 0 0 2px rgba(77, 255, 184, 0.2);
+}
+
+.lobby-session-row {
+  display: flex;
+  gap: 8px;
+}
+
+.lobby-launch-btn {
+  margin-top: 4px;
+  padding: 11px 18px;
+  border: none;
+  border-radius: 8px;
+  background: linear-gradient(135deg, #25e09b, #38bdf8);
+  color: #051412;
+  font-size: 0.88rem;
+  font-weight: 900;
+  letter-spacing: 0.14em;
+  cursor: pointer;
+}
+
+.lobby-launch-btn:hover {
+  filter: brightness(1.08);
+}
+
+.lobby-hint {
+  text-align: center;
+  font-size: 0.68rem;
+  color: var(--hud-amber);
+  min-height: 16px;
+}
+
+/* Gun Hit Flash */
+.hit-marker {
+  position: fixed;
+  top: calc(50% - 42px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 45;
+  padding: 3px 12px;
+  border-radius: 999px;
+  background: rgba(255, 65, 35, 0.85);
+  color: #fff8e7;
+  font-size: 0.78rem;
+  font-weight: 900;
+  letter-spacing: 0.16em;
+  pointer-events: none;
+  box-shadow: 0 0 18px rgba(255, 80, 40, 0.7);
+}
+
+.touch-btn.gun-btn {
+  border-color: rgba(255, 200, 70, 0.8);
+  color: #ffe28a;
+  font-size: 0.66rem;
+}

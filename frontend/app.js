@@ -567,10 +567,8 @@ function applyFreeLayer(index) {
   });
   activeImageryLayer = viewer.imageryLayers.addImageryProvider(provider);
   activeImageryLayer.brightness = 1.04;
-  activeImageryLayer.contrast = 1.1;
-  activeImageryLayer.saturation = 1.08;
-  activeImageryLayer.minificationFilter = Cesium.TextureMinificationFilter.LINEAR_MIPMAP_LINEAR;
-  activeImageryLayer.magnificationFilter = Cesium.TextureMagnificationFilter.LINEAR;
+  activeImageryLayer.contrast = 1.08;
+  activeImageryLayer.saturation = 1.06;
   ui.mapLayerBtn.textContent = `MAP: ${spec.label}`;
   setBadge(spec.badge, "live");
 }
@@ -989,6 +987,7 @@ const touchInput = {
   throttleUp: false,
   throttleDown: false,
   afterburner: false,
+  gun: false,
 };
 
 function initTouchControls() {
@@ -997,6 +996,7 @@ function initTouchControls() {
   const btnUp = document.getElementById("touchThrUp");
   const btnDown = document.getElementById("touchThrDown");
   const btnAb = document.getElementById("touchAbBtn");
+  const btnGun = document.getElementById("touchGunBtn");
   if (!zone || !knob) return;
 
   let activePointerId = null;
@@ -1067,6 +1067,7 @@ function initTouchControls() {
   bindHold(btnUp, "throttleUp");
   bindHold(btnDown, "throttleDown");
   bindHold(btnAb, "afterburner");
+  bindHold(btnGun, "gun");
 }
 
 const PHYS_FIXED_DT = 1 / 120;
@@ -1322,16 +1323,18 @@ async function init() {
 
   viewer = new Cesium.Viewer("cesiumContainer", viewerOptions);
   viewer.resolutionScale = Math.min(window.devicePixelRatio || 1, 2);
+  Cesium.RequestScheduler.maximumRequestsPerServer = 18;
   viewer.scene.postProcessStages.fxaa.enabled = false;
   viewer.scene.fog.enabled = true;
-  viewer.scene.fog.density = 0.0001;
+  viewer.scene.fog.density = 0.00038;
+  viewer.scene.globe.showGroundAtmosphere = true;
   viewer.scene.globe.depthTestAgainstTerrain = false;
-  // Force sharper high-res tiles from far & close and hold 800 tiles in memory
-  viewer.scene.globe.maximumScreenSpaceError = 1.1;
-  viewer.scene.globe.tileCacheSize = 800;
-  viewer.scene.globe.preloadSiblings = true;
+  // Balanced LOD so ALL visible tiles sharpen uniformly without blurry rectangles
+  viewer.scene.globe.maximumScreenSpaceError = 3.0;
+  viewer.scene.globe.tileCacheSize = 1000;
+  viewer.scene.globe.preloadSiblings = false;
   viewer.scene.globe.preloadAncestors = true;
-  viewer.scene.globe.loadingDescendantLimit = 24;
+  viewer.scene.globe.loadingDescendantLimit = 6;
 
   if (config.hasApiKey) {
     try {
@@ -1362,6 +1365,7 @@ async function init() {
   setAircraftFromLocation(config.defaultLocation);
 
   // Main flight simulation loop
+  initMultiplayerAndGun();
   viewer.scene.preUpdate.addEventListener(() => {
     const now = performance.now();
     const dt = Math.min((now - state.lastTimestamp) / 1000, 0.05);
@@ -1373,8 +1377,418 @@ async function init() {
     updateJetTransform();
     updateCamera(dt);
     updateHud();
+    updateMultiplayerAndGun(dt);
     soundEngine.update();
   });
+}
+
+const mp = {
+  ws: null,
+  playerId: `p_${Math.random().toString(36).slice(2, 10)}`,
+  pilotName: "PILOT",
+  sessionId: "",
+  connected: false,
+  count: 1,
+  hp: 100,
+  hits: 0,
+  sendAccum: 0,
+  gunCooldown: 0,
+  hitBannerUntil: 0,
+  remotes: new Map(),
+  tracers: [],
+  tracerCollection: null,
+  localLabel: null,
+};
+
+function randomSessionId() {
+  return `FS-${Math.floor(1000 + Math.random() * 9000)}`;
+}
+
+function updateSessionBadge() {
+  const el = document.getElementById("sessionBadge");
+  if (!el) return;
+  if (!mp.sessionId) {
+    el.textContent = "SOLO";
+    return;
+  }
+  el.textContent = mp.connected
+    ? `${mp.sessionId} · ${mp.count}P`
+    : `${mp.sessionId} · ...`;
+}
+
+function playGunSound() {
+  soundEngine.unlock();
+  if (!soundEngine.ready || soundEngine.muted || !soundEngine.ctx || !soundEngine.noiseBuffer) return;
+  const ctx = soundEngine.ctx;
+  const now = ctx.currentTime;
+
+  // Low punchy rotary cannon thump
+  const thump = ctx.createOscillator();
+  thump.type = "triangle";
+  thump.frequency.setValueAtTime(165 + Math.random() * 22, now);
+  thump.frequency.exponentialRampToValueAtTime(48, now + 0.055);
+  const thumpGain = ctx.createGain();
+  thumpGain.gain.setValueAtTime(0.42, now);
+  thumpGain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+  thump.connect(thumpGain);
+  thumpGain.connect(soundEngine.masterGain);
+  thump.start(now);
+  thump.stop(now + 0.065);
+
+  // Crisp metallic muzzle crack
+  const crack = ctx.createBufferSource();
+  crack.buffer = soundEngine.noiseBuffer;
+  const filter = ctx.createBiquadFilter();
+  filter.type = "bandpass";
+  filter.frequency.setValueAtTime(1150 + Math.random() * 280, now);
+  filter.Q.value = 1.1;
+  const crackGain = ctx.createGain();
+  crackGain.gain.setValueAtTime(0.48, now);
+  crackGain.gain.exponentialRampToValueAtTime(0.001, now + 0.052);
+  crack.connect(filter);
+  filter.connect(crackGain);
+  crackGain.connect(soundEngine.masterGain);
+  crack.start(now);
+  crack.stop(now + 0.058);
+}
+
+function spawnTracer(pos, vel, isLocal) {
+  if (!mp.tracerCollection) return;
+  const pt = mp.tracerCollection.add({
+    position: Cesium.Cartesian3.clone(pos),
+    pixelSize: isLocal ? 6 : 5,
+    color: Cesium.Color.fromCssColorString(isLocal ? "#fff099" : "#ff8844"),
+  });
+  mp.tracers.push({ pt, pos: Cesium.Cartesian3.clone(pos), vel: Cesium.Cartesian3.clone(vel), life: 1.4, isLocal });
+}
+
+function fireLocalGun() {
+  if (!state.position || state.crashed || state.paused) return;
+  const hpr = new Cesium.HeadingPitchRoll(
+    getCesiumHeadingRad(state.headingDeg),
+    state.pitchDeg * DEG2RAD,
+    state.rollDeg * DEG2RAD
+  );
+  const frame = Cesium.Transforms.headingPitchRollToFixedFrame(state.position, hpr);
+  const startPos = Cesium.Matrix4.multiplyByPoint(frame, new Cesium.Cartesian3(9.5, 0.85, -0.15), new Cesium.Cartesian3());
+  const fwd = Cesium.Matrix4.multiplyByPointAsVector(frame, Cesium.Cartesian3.UNIT_X, new Cesium.Cartesian3());
+  Cesium.Cartesian3.normalize(fwd, fwd);
+  const vel = Cesium.Cartesian3.multiplyByScalar(fwd, state.speedMs + 980, new Cesium.Cartesian3());
+
+  spawnTracer(startPos, vel, true);
+  playGunSound();
+
+  if (mp.ws && mp.ws.readyState === WebSocket.OPEN) {
+    mp.ws.send(JSON.stringify({
+      type: "fire",
+      pos: [startPos.x, startPos.y, startPos.z],
+      vel: [vel.x, vel.y, vel.z],
+    }));
+  }
+}
+
+async function ensureRemotePlayer(id, name) {
+  if (mp.remotes.has(id)) {
+    const existing = mp.remotes.get(id);
+    if (name && existing.label) existing.label.label.text = name;
+    return existing;
+  }
+  const entry = {
+    id,
+    name: name || "PILOT",
+    target: null,
+    current: null,
+    model: null,
+    label: null,
+  };
+  mp.remotes.set(id, entry);
+
+  entry.label = viewer.entities.add({
+    position: state.position,
+    label: {
+      text: entry.name,
+      font: "700 12px Segoe UI, sans-serif",
+      fillColor: Cesium.Color.fromCssColorString("#5ce1ff"),
+      style: Cesium.LabelStyle.FILL,
+      showBackground: true,
+      backgroundColor: Cesium.Color.fromCssColorString("#070e14").withAlpha(0.78),
+      backgroundPadding: new Cesium.Cartesian2(8, 4),
+      verticalOrigin: Cesium.VerticalOrigin.BOTTOM,
+      eyeOffset: new Cesium.Cartesian3(0, 5.2, 0),
+      disableDepthTestDistance: Number.POSITIVE_INFINITY,
+    },
+    show: false,
+  });
+
+  if (config.modelUrl) {
+    try {
+      const isUser = config.modelUrl.includes("model.gltf");
+      const m = await Cesium.Model.fromGltfAsync({
+        url: `${config.modelUrl}?v=mp`,
+        modelMatrix: Cesium.Matrix4.IDENTITY,
+        scale: isUser ? 3.8 : 1.0,
+        minimumPixelSize: 48,
+        maximumScale: 60,
+        forwardAxis: Cesium.Axis.Z,
+        upAxis: Cesium.Axis.Y,
+        shadows: Cesium.ShadowMode.DISABLED,
+      });
+      m.readyEvent.addEventListener(() => {
+        const r = m.boundingSphere?.radius || 0;
+        if (r > 0.1 && isUser) m.scale = Cesium.Math.clamp(m.scale * (9.5 / r), 0.25, 25);
+      });
+      m.show = false;
+      viewer.scene.primitives.add(m);
+      entry.model = m;
+      entry.isUserGltf = isUser;
+    } catch {}
+  }
+  return entry;
+}
+
+function removeRemotePlayer(id) {
+  const entry = mp.remotes.get(id);
+  if (!entry) return;
+  if (entry.model) viewer.scene.primitives.remove(entry.model);
+  if (entry.label) viewer.entities.remove(entry.label);
+  mp.remotes.delete(id);
+}
+
+function connectMultiplayer(name, sessionId) {
+  mp.pilotName = (name || "PILOT").toUpperCase().slice(0, 16);
+  mp.sessionId = (sessionId || randomSessionId()).toUpperCase().replace(/[^A-Z0-9_-]/g, "").slice(0, 20);
+  try {
+    localStorage.setItem("fs_pilot_name", mp.pilotName);
+    localStorage.setItem("fs_session_id", mp.sessionId);
+    const url = new URL(window.location.href);
+    url.searchParams.set("session", mp.sessionId);
+    window.history.replaceState({}, "", url.toString());
+  } catch {}
+
+  if (mp.localLabel) mp.localLabel.label.text = mp.pilotName;
+
+  if (mp.ws) {
+    try { mp.ws.close(); } catch {}
+    mp.ws = null;
+  }
+  for (const id of Array.from(mp.remotes.keys())) removeRemotePlayer(id);
+
+  const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+  const ws = new WebSocket(`${proto}//${window.location.host}/ws/${encodeURIComponent(mp.sessionId)}`);
+  mp.ws = ws;
+  updateSessionBadge();
+
+  ws.addEventListener("open", () => {
+    mp.connected = true;
+    ws.send(JSON.stringify({ type: "join", id: mp.playerId, name: mp.pilotName }));
+    updateSessionBadge();
+  });
+
+  ws.addEventListener("close", () => {
+    mp.connected = false;
+    updateSessionBadge();
+  });
+
+  ws.addEventListener("message", (ev) => {
+    let msg;
+    try { msg = JSON.parse(ev.data); } catch { return; }
+
+    if (msg.type === "welcome") {
+      mp.count = msg.count || 1;
+      for (const p of msg.players || []) {
+        ensureRemotePlayer(p.id, p.name).then((entry) => {
+          if (p.state) entry.target = p.state;
+        });
+      }
+      updateSessionBadge();
+    } else if (msg.type === "player_joined") {
+      mp.count = msg.count || mp.count + 1;
+      ensureRemotePlayer(msg.id, msg.name);
+      updateSessionBadge();
+    } else if (msg.type === "player_left") {
+      mp.count = msg.count || Math.max(1, mp.count - 1);
+      removeRemotePlayer(msg.id);
+      updateSessionBadge();
+    } else if (msg.type === "state" && msg.state) {
+      ensureRemotePlayer(msg.id, msg.name).then((entry) => {
+        entry.target = msg.state;
+        if (!entry.current) entry.current = { ...msg.state };
+      });
+    } else if (msg.type === "fire" && Array.isArray(msg.pos) && Array.isArray(msg.vel)) {
+      spawnTracer(
+        new Cesium.Cartesian3(msg.pos[0], msg.pos[1], msg.pos[2]),
+        new Cesium.Cartesian3(msg.vel[0], msg.vel[1], msg.vel[2]),
+        false
+      );
+    } else if (msg.type === "damaged") {
+      mp.hp = Math.max(0, mp.hp - (msg.damage || 20));
+      const hm = document.getElementById("hitMarker");
+      if (hm) {
+        hm.textContent = `HIT BY ${msg.by || "ENEMY"}`;
+        hm.classList.remove("hidden");
+        mp.hitBannerUntil = performance.now() + 900;
+      }
+      if (mp.hp <= 0 && !state.crashed) {
+        const carto = Cesium.Cartographic.fromCartesian(state.position);
+        triggerCrash(state.speedMs, state.verticalSpeedMs, carto);
+        mp.hp = 100;
+      }
+    }
+  });
+}
+
+function initMultiplayerAndGun() {
+  mp.tracerCollection = viewer.scene.primitives.add(new Cesium.PointPrimitiveCollection());
+
+  mp.localLabel = viewer.entities.add({
+    position: new Cesium.CallbackProperty(() => state.position, false),
+    label: {
+      text: mp.pilotName,
+      font: "700 12px Segoe UI, sans-serif",
+      fillColor: Cesium.Color.fromCssColorString("#4dffb8"),
+      style: Cesium.LabelStyle.FILL,
+      showBackground: true,
+      backgroundColor: Cesium.Color.fromCssColorString("#070e14").withAlpha(0.78),
+      backgroundPadding: new Cesium.Cartesian2(8, 4),
+      verticalOrigin: Cesium.VerticalOrigin.BOTTOM,
+      eyeOffset: new Cesium.Cartesian3(0, 5.2, 0),
+      disableDepthTestDistance: Number.POSITIVE_INFINITY,
+    },
+    show: false,
+  });
+
+  const lobby = document.getElementById("lobbyOverlay");
+  const nameInput = document.getElementById("pilotNameInput");
+  const launchBtn = document.getElementById("launchBtn");
+  const badge = document.getElementById("sessionBadge");
+  const hint = document.getElementById("lobbyHint");
+
+  const params = new URLSearchParams(window.location.search);
+  const savedName = localStorage.getItem("fs_pilot_name") || "";
+  const activeSession = (params.get("session") || config?.defaultSessionId || "FS-PUBLIC").toUpperCase();
+  if (nameInput) nameInput.value = savedName;
+
+  const doLaunch = () => {
+    const nm = (nameInput?.value || "PILOT").trim();
+    if (!nm) {
+      if (hint) hint.textContent = "Enter a pilot username first.";
+      nameInput?.focus();
+      return;
+    }
+    soundEngine.unlock();
+    connectMultiplayer(nm, activeSession);
+    lobby?.classList.add("hidden");
+    keys.clear();
+  };
+
+  launchBtn?.addEventListener("click", doLaunch);
+  nameInput?.addEventListener("keydown", (e) => { if (e.code === "Enter") doLaunch(); });
+
+  badge?.addEventListener("click", () => {
+    if (mp.sessionId && navigator.clipboard) {
+      navigator.clipboard.writeText(mp.sessionId).catch(() => {});
+    }
+    lobby?.classList.remove("hidden");
+  });
+}
+
+function updateMultiplayerAndGun(dt) {
+  const lobbyOpen = !document.getElementById("lobbyOverlay")?.classList.contains("hidden");
+  mp.gunCooldown = Math.max(0, mp.gunCooldown - dt);
+  if (!lobbyOpen && (keys.has("KeyG") || touchInput.gun) && mp.gunCooldown <= 0) {
+    fireLocalGun();
+    mp.gunCooldown = 0.068;
+  }
+
+  for (let i = mp.tracers.length - 1; i >= 0; i--) {
+    const t = mp.tracers[i];
+    t.life -= dt;
+    if (t.life <= 0) {
+      mp.tracerCollection?.remove(t.pt);
+      mp.tracers.splice(i, 1);
+      continue;
+    }
+    const step = Cesium.Cartesian3.multiplyByScalar(t.vel, dt, new Cesium.Cartesian3());
+    Cesium.Cartesian3.add(t.pos, step, t.pos);
+    t.pt.position = t.pos;
+
+    if (t.isLocal) {
+      for (const [rid, remote] of mp.remotes.entries()) {
+        if (!remote.current) continue;
+        const rPos = Cesium.Cartesian3.fromDegrees(remote.current.lon, remote.current.lat, remote.current.alt);
+        if (Cesium.Cartesian3.distance(t.pos, rPos) < 26) {
+          mp.hits += 1;
+          const hm = document.getElementById("hitMarker");
+          if (hm) {
+            hm.textContent = `HIT! ${remote.name}`;
+            hm.classList.remove("hidden");
+            mp.hitBannerUntil = performance.now() + 700;
+          }
+          if (mp.ws && mp.ws.readyState === WebSocket.OPEN) {
+            mp.ws.send(JSON.stringify({ type: "hit", targetId: rid, damage: 20 }));
+          }
+          mp.tracerCollection?.remove(t.pt);
+          mp.tracers.splice(i, 1);
+          break;
+        }
+      }
+    }
+  }
+
+  const hm = document.getElementById("hitMarker");
+  if (hm && performance.now() > mp.hitBannerUntil) hm.classList.add("hidden");
+
+  const hpEl = document.getElementById("hpVal");
+  const hitsEl = document.getElementById("hitsVal");
+  if (hpEl) hpEl.textContent = String(mp.hp);
+  if (hitsEl) hitsEl.textContent = String(mp.hits);
+
+  mp.sendAccum += dt;
+  if (mp.ws && mp.ws.readyState === WebSocket.OPEN && state.position && mp.sendAccum >= 0.08) {
+    mp.sendAccum = 0;
+    const carto = Cesium.Cartographic.fromCartesian(state.position);
+    mp.ws.send(JSON.stringify({
+      type: "state",
+      state: {
+        lon: Cesium.Math.toDegrees(carto.longitude),
+        lat: Cesium.Math.toDegrees(carto.latitude),
+        alt: carto.height,
+        hdg: state.headingDeg,
+        pitch: state.pitchDeg,
+        roll: state.rollDeg,
+      },
+    }));
+  }
+
+  const lerp = Math.min(1, dt * 9);
+  for (const remote of mp.remotes.values()) {
+    if (!remote.target || !remote.current) continue;
+    remote.current.lon += (remote.target.lon - remote.current.lon) * lerp;
+    remote.current.lat += (remote.target.lat - remote.current.lat) * lerp;
+    remote.current.alt += (remote.target.alt - remote.current.alt) * lerp;
+    remote.current.hdg += shortestAngleDiffDeg(remote.target.hdg, remote.current.hdg) * lerp;
+    remote.current.pitch += (remote.target.pitch - remote.current.pitch) * lerp;
+    remote.current.roll += (remote.target.roll - remote.current.roll) * lerp;
+
+    const pos = Cesium.Cartesian3.fromDegrees(remote.current.lon, remote.current.lat, remote.current.alt);
+    if (remote.label) {
+      remote.label.position = pos;
+      remote.label.show = true;
+    }
+    if (remote.model) {
+      const hpr = new Cesium.HeadingPitchRoll(
+        getCesiumHeadingRad(remote.current.hdg),
+        remote.current.pitch * DEG2RAD,
+        remote.current.roll * DEG2RAD
+      );
+      const frame = Cesium.Transforms.headingPitchRollToFixedFrame(pos, hpr);
+      const yawFix = remote.isUserGltf
+        ? Cesium.Matrix4.fromRotationTranslation(Cesium.Matrix3.fromRotationZ(Math.PI))
+        : Cesium.Matrix4.IDENTITY;
+      remote.model.modelMatrix = Cesium.Matrix4.multiply(frame, yawFix, new Cesium.Matrix4());
+      remote.model.show = true;
+    }
+  }
 }
 
 init();

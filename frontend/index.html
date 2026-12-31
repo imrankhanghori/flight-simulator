@@ -8,7 +8,7 @@
     rel="stylesheet"
     href="https://cesium.com/downloads/cesiumjs/releases/1.124/Build/Cesium/Widgets/widgets.css"
   />
-  <link rel="stylesheet" href="/styles.css?v=3" />
+  <link rel="stylesheet" href="/styles.css?v=4" />
 </head>
 <body>
   <div id="cesiumContainer"></div>
@@ -19,6 +19,7 @@
       <span class="brand-dot"></span>
       <span class="brand-title">flight-simulator</span>
       <span id="mapModeBadge" class="badge">Loading map...</span>
+      <button id="sessionBadge" class="badge session-badge" type="button" title="Click to copy or switch multiplayer Session ID">SOLO</button>
     </div>
 
     <div class="toolbar">
@@ -72,6 +73,23 @@
     <div id="pullUpTag" class="pullup-tag hidden">⚠ PULL UP</div>
   </div>
 
+  <!-- Pilot Callsign & Multiplayer Session Lobby -->
+  <div id="lobbyOverlay" class="lobby-overlay" role="dialog" aria-label="Pilot Sign-In">
+    <div class="lobby-card">
+      <div class="lobby-title">FLIGHT-SIMULATOR</div>
+      <div class="lobby-sub">ENTER YOUR PILOT USERNAME</div>
+      <label class="lobby-field">
+        <span>PILOT USERNAME</span>
+        <input id="pilotNameInput" type="text" maxlength="16" placeholder="e.g. MAVERICK" autocomplete="off" />
+      </label>
+      <button id="launchBtn" class="lobby-launch-btn" type="button">LAUNCH AIRCRAFT</button>
+      <div id="lobbyHint" class="lobby-hint"></div>
+    </div>
+  </div>
+
+  <!-- Gun Hit / Combat Status -->
+  <div id="hitMarker" class="hit-marker hidden">HIT!</div>
+
   <!-- Crash Overlay -->
   <div id="crashOverlay" class="crash-overlay hidden" role="alert">
     <div class="crash-card">
@@ -104,6 +122,7 @@
     <div class="hud-sub">
       PITCH <span id="pitchVal">0°</span> &nbsp;|&nbsp; ROLL <span id="rollVal">0°</span>
     </div>
+    <div class="hud-sub">HP <span id="hpVal">100</span>% &nbsp;|&nbsp; HITS <span id="hitsVal">0</span></div>
   </aside>
 
   <!-- Mobile / Touch Flight Controls (auto-shown on phones & tablets) -->
@@ -117,6 +136,7 @@
 
     <div class="touch-actions">
       <div class="touch-throttle-row">
+        <button id="touchGunBtn" class="touch-btn small gun-btn" type="button" aria-label="Fire gun">GUN</button>
         <button id="touchThrDown" class="touch-btn small" type="button" aria-label="Throttle down">−</button>
         <button id="touchThrUp" class="touch-btn small" type="button" aria-label="Throttle up">+</button>
       </div>
@@ -131,12 +151,13 @@
     <span><kbd>Q</kbd>/<kbd>E</kbd> Yaw</span>
     <span><kbd>Shift</kbd>/<kbd>Ctrl</kbd> Throttle</span>
     <span><kbd>Space</kbd> Afterburner</span>
+    <span><kbd>G</kbd> Gun Fire</span>
     <span><kbd>M</kbd> Map Layer</span>
     <span><kbd>C</kbd> Camera</span>
     <span><kbd>R</kbd> Reset</span>
   </footer>
 
   <script src="https://cesium.com/downloads/cesiumjs/releases/1.124/Build/Cesium/Cesium.js"></script>
-  <script src="/app.js?v=10"></script>
+  <script src="/app.js?v=19"></script>
 </body>
 </html>
