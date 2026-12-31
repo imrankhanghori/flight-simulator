@@ -1423,13 +1423,7 @@ function randomSessionId() {
 function updateSessionBadge() {
   const el = document.getElementById("sessionBadge");
   if (!el) return;
-  if (!mp.sessionId) {
-    el.textContent = "SOLO";
-    return;
-  }
-  el.textContent = mp.connected
-    ? `${mp.sessionId} · ${mp.count}P`
-    : `${mp.sessionId} · ...`;
+  el.textContent = mp.connected ? `ONLINE · ${mp.count}P` : "OFFLINE";
 }
 
 function playGunSound() {
@@ -1570,15 +1564,11 @@ function removeRemotePlayer(id) {
   mp.remotes.delete(id);
 }
 
-function connectMultiplayer(name, sessionId) {
+function connectMultiplayer(name) {
   mp.pilotName = (name || "PILOT").toUpperCase().slice(0, 16);
-  mp.sessionId = (sessionId || randomSessionId()).toUpperCase().replace(/[^A-Z0-9_-]/g, "").slice(0, 20);
+  mp.sessionId = "GLOBAL";
   try {
     localStorage.setItem("fs_pilot_name", mp.pilotName);
-    localStorage.setItem("fs_session_id", mp.sessionId);
-    const url = new URL(window.location.href);
-    url.searchParams.set("session", mp.sessionId);
-    window.history.replaceState({}, "", url.toString());
   } catch {}
 
   if (mp.localLabel) mp.localLabel.label.text = mp.pilotName;
@@ -1590,7 +1580,7 @@ function connectMultiplayer(name, sessionId) {
   for (const id of Array.from(mp.remotes.keys())) removeRemotePlayer(id);
 
   const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-  const ws = new WebSocket(`${proto}//${window.location.host}/ws/${encodeURIComponent(mp.sessionId)}`);
+  const ws = new WebSocket(`${proto}//${window.location.host}/ws`);
   mp.ws = ws;
   updateSessionBadge();
 
@@ -1690,9 +1680,7 @@ function initMultiplayerAndGun() {
   const badge = document.getElementById("sessionBadge");
   const hint = document.getElementById("lobbyHint");
 
-  const params = new URLSearchParams(window.location.search);
   const savedName = localStorage.getItem("fs_pilot_name") || "";
-  const activeSession = (params.get("session") || config?.defaultSessionId || "FS-PUBLIC").toUpperCase();
   if (nameInput) nameInput.value = savedName;
 
   const doLaunch = () => {
@@ -1703,7 +1691,7 @@ function initMultiplayerAndGun() {
       return;
     }
     soundEngine.unlock();
-    connectMultiplayer(nm, activeSession);
+    connectMultiplayer(nm);
     lobby?.classList.add("hidden");
     keys.clear();
   };
@@ -1712,9 +1700,6 @@ function initMultiplayerAndGun() {
   nameInput?.addEventListener("keydown", (e) => { if (e.code === "Enter") doLaunch(); });
 
   badge?.addEventListener("click", () => {
-    if (mp.sessionId && navigator.clipboard) {
-      navigator.clipboard.writeText(mp.sessionId).catch(() => {});
-    }
     lobby?.classList.remove("hidden");
   });
 }

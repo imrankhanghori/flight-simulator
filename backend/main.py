@@ -268,8 +268,9 @@ def search_places(q: str = Query(..., min_length=2, max_length=120)):
     return {"results": [], "error": "; ".join(errors) if errors else None}
 
 
-# Lightweight in-memory WebSocket rooms keyed by session_id
-ROOMS: Dict[str, Dict[str, dict]] = {}
+# Single global multiplayer server: all players share the same room
+GLOBAL_ROOM_ID = "GLOBAL"
+ROOMS: Dict[str, Dict[str, dict]] = {GLOBAL_ROOM_ID: {}}
 
 
 async def _broadcast_room(session_id: str, message: dict, exclude_id: str = ""):
@@ -289,10 +290,15 @@ async def _broadcast_room(session_id: str, message: dict, exclude_id: str = ""):
         room.pop(pid, None)
 
 
+@app.websocket("/ws")
+async def websocket_global(websocket: WebSocket):
+    await websocket_multiplayer(websocket, GLOBAL_ROOM_ID)
+
+
 @app.websocket("/ws/{session_id}")
 async def websocket_multiplayer(websocket: WebSocket, session_id: str):
     await websocket.accept()
-    room_id = "".join(ch for ch in session_id.upper().strip() if ch.isalnum() or ch in "-_")[:20] or "PUBLIC"
+    room_id = GLOBAL_ROOM_ID
     room = ROOMS.setdefault(room_id, {})
     player_id = None
 
