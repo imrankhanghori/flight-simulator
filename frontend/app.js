@@ -1605,7 +1605,7 @@ function spawnTracer(pos, vel, isLocal) {
     pixelSize: isLocal ? 6 : 5,
     color: Cesium.Color.fromCssColorString(isLocal ? "#fff099" : "#ff8844"),
   });
-  mp.tracers.push({ pt, pos: Cesium.Cartesian3.clone(pos), vel: Cesium.Cartesian3.clone(vel), life: 1.4, isLocal });
+  mp.tracers.push({ pt, pos: Cesium.Cartesian3.clone(pos), vel: Cesium.Cartesian3.clone(vel), life: 2.8, isLocal });
 }
 
 function fireLocalGun() {
@@ -1619,7 +1619,7 @@ function fireLocalGun() {
   const startPos = Cesium.Matrix4.multiplyByPoint(frame, new Cesium.Cartesian3(9.5, 0.85, -0.15), new Cesium.Cartesian3());
   const fwd = Cesium.Matrix4.multiplyByPointAsVector(frame, Cesium.Cartesian3.UNIT_X, new Cesium.Cartesian3());
   Cesium.Cartesian3.normalize(fwd, fwd);
-  const vel = Cesium.Cartesian3.multiplyByScalar(fwd, state.speedMs + 980, new Cesium.Cartesian3());
+  const vel = Cesium.Cartesian3.multiplyByScalar(fwd, state.speedMs + 1450, new Cesium.Cartesian3());
 
   spawnTracer(startPos, vel, true);
   playGunSound();
