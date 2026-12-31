@@ -164,7 +164,11 @@ export class WorldManager {
       }
     });
 
-    this._createAfterburnerPrimitives(viewer);
+    try {
+      this._createAfterburnerPrimitives(viewer);
+    } catch (err) {
+      console.warn("Afterburner shader skipped:", err);
+    }
   }
 
   _createAfterburnerMaterial() {
@@ -303,7 +307,7 @@ export class WorldManager {
 
     const visibleModel = !crashed && cameraMode !== "COCKPIT" && cameraMode !== "FREE";
     if (this.jetModel) {
-      Cesium.Matrix4.multiply(this._frame, this.modelYawFix, this.jetModel.modelMatrix);
+      this.jetModel.modelMatrix = Cesium.Matrix4.multiply(this._frame, this.modelYawFix, new Cesium.Matrix4());
       this.jetModel.show = visibleModel;
     }
 

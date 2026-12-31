@@ -118,6 +118,8 @@ export class FlightPhysics {
     Cesium.Transforms.headingPitchRollQuaternion(
       this.state.position,
       this._hprScratch,
+      undefined,
+      undefined,
       this.state.orientation
     );
   }
