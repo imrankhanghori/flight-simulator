@@ -1382,7 +1382,7 @@ async function init() {
   });
 }
 
-const MAX_BULLET_HP = 13;
+const MAX_BULLET_HP = 5;
 
 const mp = {
   ws: null,
