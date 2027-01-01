@@ -1768,8 +1768,120 @@ async function ensureRemotePlayer(id, name) {
   return entry;
 }
 
+let remoteAudio = null;
+
+function ensureRemoteAudio() {
+  if (remoteAudio || !soundEngine.ready || !soundEngine.ctx || !soundEngine.noiseBuffer) return remoteAudio;
+  const ctx = soundEngine.ctx;
+  const src = ctx.createBufferSource();
+  src.buffer = soundEngine.noiseBuffer;
+  src.loop = true;
+  const filter = ctx.createBiquadFilter();
+  filter.type = "lowpass";
+  filter.frequency.value = 260;
+  const gain = ctx.createGain();
+  gain.gain.value = 0;
+  src.connect(filter);
+  filter.connect(gain);
+  gain.connect(soundEngine.masterGain);
+  src.start();
+
+  const osc = ctx.createOscillator();
+  osc.type = "sawtooth";
+  osc.frequency.value = 240;
+  const oscFilter = ctx.createBiquadFilter();
+  oscFilter.type = "bandpass";
+  oscFilter.frequency.value = 460;
+  oscFilter.Q.value = 1.8;
+  const oscGain = ctx.createGain();
+  oscGain.gain.value = 0;
+  osc.connect(oscFilter);
+  oscFilter.connect(oscGain);
+  oscGain.connect(soundEngine.masterGain);
+  osc.start();
+
+  remoteAudio = { filter, gain, osc, oscGain };
+  return remoteAudio;
+}
+
+function updateRemoteFlybySound(nearestDist, nearestSpeed) {
+  const ra = ensureRemoteAudio();
+  if (!ra || !soundEngine.ctx) return;
+  const now = soundEngine.ctx.currentTime;
+  if (soundEngine.muted || state.paused || state.crashed || nearestDist > 900) {
+    ra.gain.gain.setTargetAtTime(0, now, 0.12);
+    ra.oscGain.gain.setTargetAtTime(0, now, 0.12);
+    return;
+  }
+  const prox = Math.pow(1 - nearestDist / 900, 1.8);
+  const spdNorm = Cesium.Math.clamp((nearestSpeed || 220) / 450, 0.4, 1.3);
+  ra.filter.frequency.setTargetAtTime(220 + prox * 620 * spdNorm, now, 0.08);
+  ra.gain.gain.setTargetAtTime(prox * 0.52, now, 0.08);
+  ra.osc.frequency.setTargetAtTime(195 + spdNorm * 145 + prox * 70, now, 0.08);
+  ra.oscGain.gain.setTargetAtTime(prox * 0.14, now, 0.08);
+}
+
+function playRemoteGunSound(dist) {
+  if (!soundEngine.ready || soundEngine.muted || !soundEngine.ctx || !soundEngine.noiseBuffer) return;
+  if (dist > 1600) return;
+  const vol = Math.pow(1 - dist / 1600, 1.6);
+  const ctx = soundEngine.ctx;
+  const now = ctx.currentTime;
+  const src = ctx.createBufferSource();
+  src.buffer = soundEngine.noiseBuffer;
+  const filter = ctx.createBiquadFilter();
+  filter.type = "bandpass";
+  filter.frequency.setValueAtTime(980 - (dist / 1600) * 420, now);
+  filter.Q.value = 1.2;
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0.42 * vol, now);
+  g.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+  src.connect(filter);
+  filter.connect(g);
+  g.connect(soundEngine.masterGain);
+  src.start(now);
+  src.stop(now + 0.065);
+}
+
+function playRemoteExplosionSound(dist) {
+  if (!soundEngine.ready || soundEngine.muted || !soundEngine.ctx || !soundEngine.noiseBuffer) return;
+  if (dist > 2500) return;
+  const vol = Math.pow(1 - dist / 2500, 1.5);
+  const ctx = soundEngine.ctx;
+  const now = ctx.currentTime;
+  const boom = ctx.createOscillator();
+  boom.type = "sine";
+  boom.frequency.setValueAtTime(115, now);
+  boom.frequency.exponentialRampToValueAtTime(26, now + 0.65);
+  const bg = ctx.createGain();
+  bg.gain.setValueAtTime(0.75 * vol, now);
+  bg.gain.exponentialRampToValueAtTime(0.001, now + 0.85);
+  boom.connect(bg);
+  bg.connect(soundEngine.masterGain);
+  boom.start(now);
+  boom.stop(now + 0.9);
+
+  const blast = ctx.createBufferSource();
+  blast.buffer = soundEngine.noiseBuffer;
+  const f = ctx.createBiquadFilter();
+  f.type = "lowpass";
+  f.frequency.setValueAtTime(1100 - (dist / 2500) * 650, now);
+  f.frequency.exponentialRampToValueAtTime(85, now + 1.5);
+  const fg = ctx.createGain();
+  fg.gain.setValueAtTime(0.8 * vol, now);
+  fg.gain.exponentialRampToValueAtTime(0.001, now + 1.6);
+  blast.connect(f);
+  f.connect(fg);
+  fg.connect(soundEngine.masterGain);
+  blast.start(now);
+  blast.stop(now + 1.65);
+}
+
 function spawnRemoteExplosion(pos) {
   if (!viewer || !pos) return;
+  if (state.position) {
+    playRemoteExplosionSound(Cesium.Cartesian3.distance(state.position, pos));
+  }
   const start = performance.now();
   const fireball = viewer.entities.add({
     position: Cesium.Cartesian3.clone(pos),
@@ -1877,11 +1989,15 @@ function connectMultiplayer(name) {
         if (!entry.current) entry.current = { ...msg.state };
       }
     } else if (msg.type === "fire" && Array.isArray(msg.pos) && Array.isArray(msg.vel)) {
+      const fPos = new Cesium.Cartesian3(msg.pos[0], msg.pos[1], msg.pos[2]);
       spawnTracer(
-        new Cesium.Cartesian3(msg.pos[0], msg.pos[1], msg.pos[2]),
+        fPos,
         new Cesium.Cartesian3(msg.vel[0], msg.vel[1], msg.vel[2]),
         false
       );
+      if (state.position) {
+        playRemoteGunSound(Cesium.Cartesian3.distance(state.position, fPos));
+      }
     } else if (msg.type === "damaged") {
       const dmg = Math.max(1, Number(msg.damage || 1));
       mp.hp = Math.max(0, mp.hp - dmg);
@@ -2072,6 +2188,8 @@ function updateMultiplayerAndGun(dt) {
 
   const nowMs = performance.now();
   const lerp = Math.min(1, dt * 12);
+  let nearestFlybyDist = Infinity;
+  let nearestFlybySpeed = 220;
   for (const remote of mp.remotes.values()) {
     if (!remote.target || !remote.current) continue;
 
@@ -2118,6 +2236,13 @@ function updateMultiplayerAndGun(dt) {
     remote.current.roll += (remote.target.roll - remote.current.roll) * lerp;
 
     const pos = Cesium.Cartesian3.fromDegrees(remote.current.lon, remote.current.lat, remote.current.alt);
+    if (!remote.crashed && state.position) {
+      const rd = Cesium.Cartesian3.distance(state.position, pos);
+      if (rd < nearestFlybyDist) {
+        nearestFlybyDist = rd;
+        nearestFlybySpeed = Number(remote.target.speed || 220);
+      }
+    }
     if (remote.model) {
       const hpr = new Cesium.HeadingPitchRoll(
         getCesiumHeadingRad(remote.current.hdg),
@@ -2172,6 +2297,8 @@ function updateMultiplayerAndGun(dt) {
       mp.hp = MAX_BULLET_HP;
     }
   }
+
+  updateRemoteFlybySound(nearestFlybyDist, nearestFlybySpeed);
 }
 
 init();
