@@ -2315,8 +2315,16 @@ function updateMultiplayerAndGun(dt) {
   const lerp = Math.min(1, dt * 11);
   let nearestFlybyDist = Infinity;
   let nearestFlybySpeed = 220;
-  for (const remote of mp.remotes.values()) {
+  for (const [rid, remote] of Array.from(mp.remotes.entries())) {
     if (!remote.target || !remote.current) continue;
+
+    // Auto-remove ghost/offline players if no packet arrives for 5 seconds
+    if (nowMs - (remote.lastPacketAt || nowMs) > 5000) {
+      removeRemotePlayer(rid);
+      mp.count = Math.max(1, mp.remotes.size + 1);
+      updateSessionBadge();
+      continue;
+    }
 
     if (remote.target.crashed) {
       if (!remote.crashed) {
@@ -2418,5 +2426,16 @@ function updateMultiplayerAndGun(dt) {
 
   updateRemoteFlybySound(nearestFlybyDist, nearestFlybySpeed);
 }
+
+window.addEventListener("pagehide", () => {
+  if (mp.ws && mp.ws.readyState === WebSocket.OPEN) {
+    try { mp.ws.close(); } catch {}
+  }
+});
+window.addEventListener("beforeunload", () => {
+  if (mp.ws && mp.ws.readyState === WebSocket.OPEN) {
+    try { mp.ws.close(); } catch {}
+  }
+});
 
 init();

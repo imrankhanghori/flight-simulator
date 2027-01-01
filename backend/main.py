@@ -2,6 +2,7 @@ import os
 import asyncio
 import json
 import secrets
+import time
 from pathlib import Path
 from typing import Dict
 import requests
@@ -297,6 +298,20 @@ async def _broadcast_room(session_id: str, message: dict, exclude_id: str = ""):
             room.pop(pid, None)
 
 
+STALE_PLAYER_SEC = 6.0
+
+
+def _prune_stale_players(room_id: str) -> list:
+    room = ROOMS.get(room_id)
+    if not room:
+        return []
+    now = time.monotonic()
+    stale = [pid for pid, info in list(room.items()) if now - info.get("last_seen", now) > STALE_PLAYER_SEC]
+    for pid in stale:
+        room.pop(pid, None)
+    return stale
+
+
 @app.websocket("/ws")
 async def websocket_global(websocket: WebSocket):
     await websocket_multiplayer(websocket, GLOBAL_ROOM_ID)
@@ -311,17 +326,25 @@ async def websocket_multiplayer(websocket: WebSocket, session_id: str):
 
     try:
         while True:
-            raw = await websocket.receive_text()
+            try:
+                raw = await asyncio.wait_for(websocket.receive_text(), timeout=STALE_PLAYER_SEC)
+            except asyncio.TimeoutError:
+                break
+
             msg = json.loads(raw)
             mtype = msg.get("type")
 
+            if player_id and player_id in room:
+                room[player_id]["last_seen"] = time.monotonic()
+
             if mtype == "join":
                 global SPAWN_SLOT_COUNTER
+                _prune_stale_players(room_id)
                 player_id = str(msg.get("id") or id(websocket))[:24]
                 name = str(msg.get("name") or "PILOT").strip()[:16] or "PILOT"
                 slot = SPAWN_SLOT_COUNTER
                 SPAWN_SLOT_COUNTER += 1
-                room[player_id] = {"ws": websocket, "name": name, "state": None, "slot": slot}
+                room[player_id] = {"ws": websocket, "name": name, "state": None, "slot": slot, "last_seen": time.monotonic()}
                 existing = [
                     {"id": pid, "name": p["name"], "state": p["state"]}
                     for pid, p in room.items()
