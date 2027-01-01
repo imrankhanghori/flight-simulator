@@ -2485,29 +2485,26 @@ function spawnSingleBot(botId, index) {
   const myLat = Cesium.Math.toDegrees(myCarto.latitude);
   const myLon = Cesium.Math.toDegrees(myCarto.longitude);
   const cosLat = Math.max(0.2, Math.cos(myLat * DEG2RAD));
-  // 3 distinct persistent roles: 0 = FRONT overtake, 1 = BACK tail, 2 = RIGHT flanker
+  // ALL 3 bots approach from the FRONT side in a wide spread (front-center, front-left, front-right)
   let angleDeg = state.headingDeg;
-  let distM = 1100;
+  let distM = 2000;
   let botHdg = (state.headingDeg + 180) % 360;
   let botSpeed = 165;
   if (index === 0) {
-    // FRONT: approaches head-on / overtaking pass
     angleDeg = state.headingDeg;
-    distM = 1150;
+    distM = 2000;
     botHdg = (state.headingDeg + 180) % 360;
-    botSpeed = 158;
+    botSpeed = 165;
   } else if (index === 1) {
-    // LEFT: swings in from the left wing
-    angleDeg = (state.headingDeg + 270) % 360;
-    distM = 850;
-    botHdg = (state.headingDeg + 65) % 360;
-    botSpeed = 185;
+    angleDeg = (state.headingDeg - 28 + 360) % 360;
+    distM = 2200;
+    botHdg = (state.headingDeg + 165) % 360;
+    botSpeed = 170;
   } else {
-    // RIGHT: swings in from the right wing
-    angleDeg = (state.headingDeg + 90) % 360;
-    distM = 850;
-    botHdg = (state.headingDeg + 295) % 360;
-    botSpeed = 185;
+    angleDeg = (state.headingDeg + 28) % 360;
+    distM = 2200;
+    botHdg = (state.headingDeg + 195) % 360;
+    botSpeed = 170;
   }
   const angle = angleDeg * DEG2RAD;
   const dNorth = Math.cos(angle) * distM;
@@ -2587,25 +2584,17 @@ function updateBots(dt) {
     const toMeN = (myLat - t.lat) * 111000;
     const distM = Math.hypot(toMeE, toMeN);
 
-    // Each existing bot keeps its own attack vector continuously (NO teleport/spawn spam!)
-    let aimOffsetE = 0;
-    let aimOffsetN = 0;
-    if (i === 0) {
-      // BOT-1 (FRONT): aims ahead of player for head-on / overtaking passes
-      aimOffsetE = myFwdE * 380;
-      aimOffsetN = myFwdN * 380;
-      t.speed = state.speedMs * 0.72 + 45;
-    } else if (i === 1) {
-      // BOT-2 (LEFT): swings in from the left flank
-      aimOffsetE = -myRightE * 160 + myFwdE * 160;
-      aimOffsetN = -myRightN * 160 + myFwdN * 160;
-      t.speed = distM > 600 ? Math.min(330, state.speedMs + 40) : Math.max(140, state.speedMs * 0.95);
-    } else {
-      // BOT-3 (RIGHT): swings in from the right flank
-      aimOffsetE = myRightE * 160 + myFwdE * 120;
-      aimOffsetN = myRightN * 160 + myFwdN * 120;
-      t.speed = distM > 600 ? Math.min(330, state.speedMs + 40) : Math.max(140, state.speedMs * 0.95);
+    // All 3 bots stay in front of the player (front-center, front-left, front-right)
+    let aimOffsetE = myFwdE * 420;
+    let aimOffsetN = myFwdN * 420;
+    if (i === 1) {
+      aimOffsetE += -myRightE * 280;
+      aimOffsetN += -myRightN * 280;
+    } else if (i === 2) {
+      aimOffsetE += myRightE * 280;
+      aimOffsetN += myRightN * 280;
     }
+    t.speed = distM > 1400 ? Math.min(260, state.speedMs * 0.9) : Math.max(130, state.speedMs * 0.72 + 30);
 
     const dEast = toMeE + aimOffsetE;
     const dNorth = toMeN + aimOffsetN;
@@ -2628,34 +2617,34 @@ function updateBots(dt) {
     t.lon += (Math.sin(hRad) * horiz) / (111000 * cosLat);
     t.alt = Math.max(state.groundAlt + 110, t.alt + t.speed * Math.sin(pRad) * dt);
 
-    // Fire visible orange tracer bursts when lined up within range
-    bot.fireTimer = (bot.fireTimer || 1.8) - dt;
+    // Fire visible long-range orange tracer bursts from far in front (up to 3.2 km!)
+    const inFront = (-toMeE * myFwdE - toMeN * myFwdN) > 0;
+    bot.fireTimer = (bot.fireTimer || 1.4) - dt;
     if (
       !state.crashed &&
       !state.paused &&
-      distM < 1500 &&
-      distM > 140 &&
-      Math.abs(diff) < 35 &&
+      inFront &&
+      distM < 3200 &&
+      distM > 180 &&
       bot.fireTimer <= 0
     ) {
-      bot.fireTimer = 1.9 + Math.random() * 1.4;
+      bot.fireTimer = 1.5 + Math.random() * 1.1;
       const startPos = Cesium.Cartesian3.fromDegrees(t.lon, t.lat, t.alt);
       const aimPos = Cesium.Cartesian3.clone(state.position);
-      // Generous easy-mode scatter so player can dodge easily
       const dir = Cesium.Cartesian3.subtract(aimPos, startPos, new Cesium.Cartesian3());
       Cesium.Cartesian3.normalize(dir, dir);
-      dir.x += (Math.random() - 0.5) * 0.14;
-      dir.y += (Math.random() - 0.5) * 0.14;
-      dir.z += (Math.random() - 0.5) * 0.1;
+      dir.x += (Math.random() - 0.5) * 0.12;
+      dir.y += (Math.random() - 0.5) * 0.12;
+      dir.z += (Math.random() - 0.5) * 0.08;
       Cesium.Cartesian3.normalize(dir, dir);
-      const vel = Cesium.Cartesian3.multiplyByScalar(dir, 920, new Cesium.Cartesian3());
+      const vel = Cesium.Cartesian3.multiplyByScalar(dir, 1350, new Cesium.Cartesian3());
       if (mp.tracerCollection) {
         const pt = mp.tracerCollection.add({
           position: Cesium.Cartesian3.clone(startPos),
-          pixelSize: 5,
+          pixelSize: 6,
           color: Cesium.Color.fromCssColorString("#ff7733"),
         });
-        mp.tracers.push({ pt, pos: startPos, vel, life: 1.8, isLocal: false, fromBot: true, botName: bot.name });
+        mp.tracers.push({ pt, pos: startPos, vel, life: 2.8, isLocal: false, fromBot: true, botName: bot.name });
       }
       playRemoteGunSound(distM);
     }
