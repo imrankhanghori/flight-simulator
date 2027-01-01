@@ -2497,11 +2497,11 @@ function spawnSingleBot(botId, index) {
     botHdg = (state.headingDeg + 180) % 360;
     botSpeed = 158;
   } else if (index === 1) {
-    // BACK: comes up from behind
-    angleDeg = (state.headingDeg + 180) % 360;
-    distM = 680;
-    botHdg = state.headingDeg;
-    botSpeed = 235;
+    // LEFT: swings in from the left wing
+    angleDeg = (state.headingDeg + 270) % 360;
+    distM = 850;
+    botHdg = (state.headingDeg + 65) % 360;
+    botSpeed = 185;
   } else {
     // RIGHT: swings in from the right wing
     angleDeg = (state.headingDeg + 90) % 360;
@@ -2596,10 +2596,10 @@ function updateBots(dt) {
       aimOffsetN = myFwdN * 380;
       t.speed = state.speedMs * 0.72 + 45;
     } else if (i === 1) {
-      // BOT-2 (BACK): approaches smoothly from behind player's tail
-      aimOffsetE = -myFwdE * 180;
-      aimOffsetN = -myFwdN * 180;
-      t.speed = distM > 520 ? Math.min(340, state.speedMs + 55) : Math.max(130, state.speedMs * 0.92);
+      // BOT-2 (LEFT): swings in from the left flank
+      aimOffsetE = -myRightE * 160 + myFwdE * 160;
+      aimOffsetN = -myRightN * 160 + myFwdN * 160;
+      t.speed = distM > 600 ? Math.min(330, state.speedMs + 40) : Math.max(140, state.speedMs * 0.95);
     } else {
       // BOT-3 (RIGHT): swings in from the right flank
       aimOffsetE = myRightE * 160 + myFwdE * 120;
