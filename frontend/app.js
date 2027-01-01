@@ -1470,8 +1470,12 @@ function drawRadar() {
       // Rotate into heading-up radar coordinates (+Y = ahead / top of circle)
       const rightM = dEast * cosH - dNorth * sinH;
       const fwdM = dEast * sinH + dNorth * cosH;
-      const px = cx + (rightM / RADAR_RANGE_M) * usableR;
-      const py = cy - (fwdM / RADAR_RANGE_M) * usableR;
+      // Nonlinear sqrt scaling makes close planes (even < 1 km) clearly show direction away from center
+      const normDist = Math.sqrt(Math.min(1, distM / RADAR_RANGE_M));
+      const dotR = distM > 15 ? Math.max(9, normDist * usableR) : 0;
+      const invLen = 1 / Math.max(1, distM);
+      const px = cx + rightM * invLen * dotR;
+      const py = cy - fwdM * invLen * dotR;
 
       ctx.beginPath();
       ctx.arc(px, py, 4.2, 0, Math.PI * 2);
