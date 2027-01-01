@@ -138,17 +138,17 @@ const soundEngine = {
       return src;
     };
 
-    // 1. Jet turbine whine (dual oscillators for rich spool sound)
+    // 1. Subtle deep compressor hum (pure soft sine — no harsh buzzy triangle whine!)
     const turbineOsc = ctx.createOscillator();
     turbineOsc.type = "sine";
-    turbineOsc.frequency.value = 210;
+    turbineOsc.frequency.value = 96;
     const turbineHarm = ctx.createOscillator();
-    turbineHarm.type = "triangle";
-    turbineHarm.frequency.value = 420;
+    turbineHarm.type = "sine";
+    turbineHarm.frequency.value = 192;
     const turbineFilter = ctx.createBiquadFilter();
-    turbineFilter.type = "bandpass";
-    turbineFilter.frequency.value = 520;
-    turbineFilter.Q.value = 1.6;
+    turbineFilter.type = "lowpass";
+    turbineFilter.frequency.value = 300;
+    turbineFilter.Q.value = 0.6;
     const turbineGain = ctx.createGain();
     turbineGain.gain.value = 0.0;
     turbineOsc.connect(turbineFilter);
@@ -158,36 +158,36 @@ const soundEngine = {
     turbineOsc.start();
     turbineHarm.start();
 
-    // 2. Jet exhaust rumble
+    // 2. Smooth deep jet exhaust rumble (warm low-end whoosh)
     const exhaustSrc = makeLoopNoise();
     const exhaustFilter = ctx.createBiquadFilter();
     exhaustFilter.type = "lowpass";
-    exhaustFilter.frequency.value = 240;
-    exhaustFilter.Q.value = 0.9;
+    exhaustFilter.frequency.value = 140;
+    exhaustFilter.Q.value = 0.65;
     const exhaustGain = ctx.createGain();
     exhaustGain.gain.value = 0.0;
     exhaustSrc.connect(exhaustFilter);
     exhaustFilter.connect(exhaustGain);
     exhaustGain.connect(master);
 
-    // 3. Airflow / wind rush
+    // 3. Silky air-stream wind (no harsh hiss)
     const windSrc = makeLoopNoise();
     const windFilter = ctx.createBiquadFilter();
     windFilter.type = "bandpass";
-    windFilter.frequency.value = 850;
-    windFilter.Q.value = 0.7;
+    windFilter.frequency.value = 420;
+    windFilter.Q.value = 0.45;
     const windGain = ctx.createGain();
     windGain.gain.value = 0.0;
     windSrc.connect(windFilter);
     windFilter.connect(windGain);
     windGain.connect(master);
 
-    // 4. Afterburner thunderous roar
+    // 4. Afterburner deep thunderous roar
     const abSrc = makeLoopNoise();
     const abFilter = ctx.createBiquadFilter();
     abFilter.type = "lowpass";
-    abFilter.frequency.value = 420;
-    abFilter.Q.value = 1.4;
+    abFilter.frequency.value = 320;
+    abFilter.Q.value = 0.9;
     const abGain = ctx.createGain();
     abGain.gain.value = 0.0;
     abSrc.connect(abFilter);
@@ -240,28 +240,28 @@ const soundEngine = {
     const speedNorm = Cesium.Math.clamp(state.speedMs / 500, 0, 1.2);
     const isCockpit = CAMERA_MODES[state.cameraModeIndex] === "COCKPIT";
 
-    // Turbine pitch & volume
-    const baseFreq = 180 + thr * 280 + (state.afterburner ? 95 : 0);
-    this.turbineOsc.frequency.setTargetAtTime(baseFreq, now, 0.08);
-    this.turbineHarm.frequency.setTargetAtTime(baseFreq * 2.02, now, 0.08);
-    this.turbineGain.gain.setTargetAtTime((0.06 + thr * 0.11) * (isCockpit ? 0.65 : 1.0), now, 0.08);
+    // Subtle velvety jet engine hum (no ear-fatiguing pitch whine)
+    const baseFreq = 86 + thr * 64 + (state.afterburner ? 28 : 0);
+    this.turbineOsc.frequency.setTargetAtTime(baseFreq, now, 0.14);
+    this.turbineHarm.frequency.setTargetAtTime(baseFreq * 1.5, now, 0.14);
+    this.turbineGain.gain.setTargetAtTime((0.02 + thr * 0.038) * (isCockpit ? 0.55 : 1.0), now, 0.14);
 
-    // Exhaust rumble
-    this.exhaustFilter.frequency.setTargetAtTime(160 + thr * 340 + speedNorm * 140, now, 0.08);
-    this.exhaustGain.gain.setTargetAtTime((0.12 + thr * 0.24) * (isCockpit ? 0.72 : 1.0), now, 0.08);
+    // Deep smooth jet exhaust rumble (chest-feel low whoosh)
+    this.exhaustFilter.frequency.setTargetAtTime(98 + thr * 115 + speedNorm * 65, now, 0.12);
+    this.exhaustGain.gain.setTargetAtTime((0.18 + thr * 0.28) * (isCockpit ? 0.78 : 1.0), now, 0.12);
 
-    // Wind rush (stronger with speed and inside cockpit)
-    this.windFilter.frequency.setTargetAtTime(480 + speedNorm * 1250, now, 0.1);
+    // Smooth silky wind airflow (gentle broad breeze)
+    this.windFilter.frequency.setTargetAtTime(280 + speedNorm * 420, now, 0.14);
     this.windGain.gain.setTargetAtTime(
-      Math.min(0.42, (0.04 + speedNorm * 0.26) * (isCockpit ? 1.35 : 0.9)),
+      Math.min(0.28, (0.03 + speedNorm * 0.18) * (isCockpit ? 1.25 : 0.85)),
       now,
-      0.1
+      0.14
     );
 
-    // Afterburner roar
-    const abTarget = state.afterburner ? 0.58 : 0.0;
-    this.abFilter.frequency.setTargetAtTime(state.afterburner ? 640 : 220, now, 0.07);
-    this.abGain.gain.setTargetAtTime(abTarget, now, 0.06);
+    // Afterburner deep roar
+    const abTarget = state.afterburner ? 0.62 : 0.0;
+    this.abFilter.frequency.setTargetAtTime(state.afterburner ? 420 : 160, now, 0.08);
+    this.abGain.gain.setTargetAtTime(abTarget, now, 0.07);
   },
 
   playExplosion() {
