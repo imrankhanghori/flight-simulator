@@ -465,6 +465,7 @@ function setAircraftFromLocation(loc, applySlotOffset = true) {
   state.verticalSpeedMs = 0;
   state.afterburner = false;
   state.crashed = false;
+  state.onGround = false;
   state.crashTime = 0;
   state.crashPos = null;
   phys.accum = 0;
@@ -658,6 +659,34 @@ function getViolatedNoFlyZone(lat, lon) {
   return null;
 }
 
+// Real-world airports where safe landing & takeoff are allowed (~2.8 km radius)
+const AIRPORTS = [
+  { code: "VABB", name: "Mumbai Intl", lat: 19.0896, lon: 72.8656, radiusM: 2800 },
+  { code: "VIDP", name: "New Delhi Intl", lat: 28.5562, lon: 77.1000, radiusM: 3200 },
+  { code: "VOBL", name: "Bengaluru Intl", lat: 13.1986, lon: 77.7066, radiusM: 3200 },
+  { code: "VOBM", name: "Belagavi Airport", lat: 15.8593, lon: 74.6183, radiusM: 2600 },
+  { code: "VOGO", name: "Goa Dabolim", lat: 15.3808, lon: 73.8314, radiusM: 2800 },
+  { code: "VIJP", name: "Jaipur Intl", lat: 26.8242, lon: 75.8122, radiusM: 2800 },
+  { code: "VOHS", name: "Hyderabad Intl", lat: 17.2403, lon: 78.4294, radiusM: 3200 },
+  { code: "VOMM", name: "Chennai Intl", lat: 12.9941, lon: 80.1709, radiusM: 2800 },
+  { code: "VECC", name: "Kolkata Intl", lat: 22.6547, lon: 88.4467, radiusM: 2800 },
+  { code: "VILH", name: "Leh Airport", lat: 34.1359, lon: 77.5465, radiusM: 2800 },
+  { code: "KSFO", name: "San Francisco Intl", lat: 37.6213, lon: -122.3790, radiusM: 3200 },
+  { code: "OMDB", name: "Dubai Intl", lat: 25.2532, lon: 55.3657, radiusM: 3200 },
+  { code: "EGLL", name: "London Heathrow", lat: 51.4700, lon: -0.4543, radiusM: 3200 },
+  { code: "RJTT", name: "Tokyo Haneda", lat: 35.5494, lon: 139.7798, radiusM: 3200 },
+  { code: "KJFK", name: "JFK New York", lat: 40.6413, lon: -73.7781, radiusM: 3200 },
+];
+let activeLandingBanner = "";
+let activeLandingUntil = 0;
+
+function getAirportAt(lat, lon) {
+  for (const ap of AIRPORTS) {
+    if (haversineMeters(lat, lon, ap.lat, ap.lon) <= ap.radiusM) return ap;
+  }
+  return null;
+}
+
 function addNoFlyZoneOverlays() {
   if (!viewer || nfzEntitiesAdded) return;
   nfzEntitiesAdded = true;
@@ -671,6 +700,21 @@ function addNoFlyZoneOverlays() {
         material: Cesium.Color.fromCssColorString("#ff3b30").withAlpha(0.14),
         outline: true,
         outlineColor: Cesium.Color.fromCssColorString("#ff3b30").withAlpha(0.85),
+        outlineWidth: 2,
+      },
+    });
+  }
+  // Subtle green landing zone circles at real airports
+  for (const ap of AIRPORTS) {
+    viewer.entities.add({
+      position: Cesium.Cartesian3.fromDegrees(ap.lon, ap.lat, 0),
+      ellipse: {
+        semiMajorAxis: ap.radiusM,
+        semiMinorAxis: ap.radiusM,
+        height: 12,
+        material: Cesium.Color.fromCssColorString("#4dffb8").withAlpha(0.08),
+        outline: true,
+        outlineColor: Cesium.Color.fromCssColorString("#4dffb8").withAlpha(0.65),
         outlineWidth: 2,
       },
     });
@@ -1272,7 +1316,8 @@ function stepPhysicsFixed(dt) {
 
   const gravitySin = PHYS_GRAVITY * Math.sin(state.pitchDeg * DEG2RAD);
   const accel = (thrustN - dragN) / totalMass - gravitySin;
-  state.speedMs = Cesium.Math.clamp(state.speedMs + accel * dt, 45, 580);
+  const minSpd = state.onGround ? 0 : 45;
+  state.speedMs = Cesium.Math.clamp(state.speedMs + accel * dt, minSpd, 580);
   phys.mach = state.speedMs / speedOfSound;
 
   const weightN = totalMass * PHYS_GRAVITY;
@@ -1350,8 +1395,41 @@ function stepPhysicsFixed(dt) {
   const sampledHeight = viewer.scene.globe.getHeight(phys.carto);
   state.groundAlt = Number.isFinite(sampledHeight) ? sampledHeight : 0;
 
+  // Safe landing & takeoff allowed ONLY at airports; everywhere else crashes!
+  const ap = getAirportAt(myLatDeg, myLonDeg);
+  if (state.onGround) {
+    if (!ap) {
+      triggerCrash(state.speedMs, state.verticalSpeedMs, phys.carto);
+      return;
+    }
+    if (state.speedMs > 68 && (keys.has("KeyS") || keys.has("ArrowDown") || touchInput.pitch > 0.2)) {
+      state.onGround = false;
+    } else {
+      state.pitchDeg = 0;
+      state.rollDeg = 0;
+      state.verticalSpeedMs = 0;
+      if (state.throttle <= 0.22 && !state.afterburner) {
+        state.speedMs = Math.max(0, state.speedMs - 18 * dt);
+      }
+      Cesium.Cartesian3.fromRadians(phys.carto.longitude, phys.carto.latitude, state.groundAlt + 3, undefined, state.position);
+      phys.carto.height = state.groundAlt + 3;
+    }
+    return;
+  }
+
   if (phys.carto.height <= state.groundAlt + 3) {
-    triggerCrash(state.speedMs, state.verticalSpeedMs, phys.carto);
+    const gentleTouchdown = state.verticalSpeedMs > -18 && Math.abs(state.rollDeg) < 24;
+    if (ap && gentleTouchdown) {
+      state.onGround = true;
+      state.pitchDeg = 0;
+      state.rollDeg = 0;
+      state.verticalSpeedMs = 0;
+      Cesium.Cartesian3.fromRadians(phys.carto.longitude, phys.carto.latitude, state.groundAlt + 3, undefined, state.position);
+      activeLandingBanner = `LANDED AT ${ap.code} · ${ap.name.toUpperCase()}`;
+      activeLandingUntil = performance.now() + 3500;
+    } else {
+      triggerCrash(state.speedMs, state.verticalSpeedMs, phys.carto);
+    }
   }
 }
 
@@ -2155,6 +2233,9 @@ function updateMultiplayerAndGun(dt) {
   if (hm) {
     if (activeNfzBanner) {
       hm.textContent = activeNfzBanner;
+      hm.classList.remove("hidden");
+    } else if (performance.now() < activeLandingUntil && activeLandingBanner) {
+      hm.textContent = activeLandingBanner;
       hm.classList.remove("hidden");
     } else if (performance.now() > mp.hitBannerUntil) {
       hm.classList.add("hidden");
