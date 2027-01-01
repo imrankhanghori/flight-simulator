@@ -1,4 +1,4 @@
-const TILE_CACHE = "map-tiles-v3";
+const TILE_CACHE = "map-tiles-v4";
 const MAX_TILES = 2500;
 let writesSinceTrim = 0;
 

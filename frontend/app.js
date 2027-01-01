@@ -309,7 +309,7 @@ const FREE_LAYERS = [
     badge: "Esri Satellite (Free)",
     url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
     credit: "Tiles © Esri — Source: Esri, Maxar, Earthstar Geographics",
-    maxLevel: 19,
+    maxLevel: 15,
   },
   {
     id: "eox-sat",
