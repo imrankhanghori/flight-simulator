@@ -631,7 +631,57 @@ function showSearchStatus(text) {
   ui.searchResults.classList.remove("hidden");
 }
 
+// Official religious No-Fly Zones (Makkah & Madinah)
+const NO_FLY_ZONES = [
+  { id: "makkah", name: "Makkah (Restricted No-Fly Zone)", lat: 21.4225, lon: 39.8262, radiusM: 15000, warnM: 21000 },
+  { id: "madinah", name: "Madinah (Restricted No-Fly Zone)", lat: 24.4672, lon: 39.6111, radiusM: 12000, warnM: 18000 },
+];
+let activeNfzBanner = "";
+let nfzEntitiesAdded = false;
+
+function haversineMeters(lat1, lon1, lat2, lon2) {
+  const R = 6371000;
+  const p1 = lat1 * DEG2RAD;
+  const p2 = lat2 * DEG2RAD;
+  const dp = (lat2 - lat1) * DEG2RAD;
+  const dl = (lon2 - lon1) * DEG2RAD;
+  const a = Math.sin(dp / 2) * Math.sin(dp / 2) +
+            Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) * Math.sin(dl / 2);
+  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function getViolatedNoFlyZone(lat, lon) {
+  for (const z of NO_FLY_ZONES) {
+    if (haversineMeters(lat, lon, z.lat, z.lon) < z.radiusM) return z;
+  }
+  return null;
+}
+
+function addNoFlyZoneOverlays() {
+  if (!viewer || nfzEntitiesAdded) return;
+  nfzEntitiesAdded = true;
+  for (const z of NO_FLY_ZONES) {
+    viewer.entities.add({
+      position: Cesium.Cartesian3.fromDegrees(z.lon, z.lat, 0),
+      ellipse: {
+        semiMajorAxis: z.radiusM,
+        semiMinorAxis: z.radiusM,
+        height: 20,
+        material: Cesium.Color.fromCssColorString("#ff3b30").withAlpha(0.14),
+        outline: true,
+        outlineColor: Cesium.Color.fromCssColorString("#ff3b30").withAlpha(0.85),
+        outlineWidth: 2,
+      },
+    });
+  }
+}
+
 function jumpToSearchResult(place) {
+  const zone = getViolatedNoFlyZone(place.lat, place.lon);
+  if (zone) {
+    showSearchStatus(`No-Fly Zone: Cannot spawn inside ${zone.name}.`);
+    return;
+  }
   setAircraftFromLocation(place);
   ui.placeSearch.value = place.name;
   hideSearchResults();
@@ -1265,6 +1315,34 @@ function stepPhysicsFixed(dt) {
   }
 
   Cesium.Cartographic.fromCartesian(state.position, undefined, phys.carto);
+  const myLatDeg = phys.carto.latitude * RAD2DEG;
+  const myLonDeg = phys.carto.longitude * RAD2DEG;
+
+  // Enforce Makkah & Madinah No-Fly Zones (warn nearby, push aircraft back at boundary)
+  activeNfzBanner = "";
+  for (const z of NO_FLY_ZONES) {
+    const distM = haversineMeters(myLatDeg, myLonDeg, z.lat, z.lon);
+    if (distM < z.radiusM) {
+      const dLat = myLatDeg - z.lat;
+      const dLon = myLonDeg - z.lon;
+      const norm = Math.hypot(dLat, dLon) || 1e-6;
+      const cosLat = Math.max(0.2, Math.cos(z.lat * DEG2RAD));
+      const pushDegLat = (dLat / norm) * ((z.radiusM + 120) / 111000);
+      const pushDegLon = (dLon / norm) * ((z.radiusM + 120) / (111000 * cosLat));
+      const safeLat = z.lat + pushDegLat;
+      const safeLon = z.lon + pushDegLon;
+      Cesium.Cartesian3.fromDegrees(safeLon, safeLat, phys.carto.height, undefined, state.position);
+      // Turn heading outward away from the restricted zone
+      const outHeading = (Math.atan2(pushDegLon * cosLat, pushDegLat) * RAD2DEG + 360) % 360;
+      state.headingDeg = outHeading;
+      Cesium.Cartographic.fromCartesian(state.position, undefined, phys.carto);
+      activeNfzBanner = `RESTRICTED NO-FLY ZONE: ${z.id.toUpperCase()}`;
+      break;
+    } else if (distM < z.warnM) {
+      activeNfzBanner = `NO-FLY ZONE AHEAD: ${z.id.toUpperCase()} — TURN AWAY`;
+    }
+  }
+
   state.verticalSpeedMs = (phys.carto.height - prevHeight) / dt;
   phys.timeSec += dt;
 
@@ -1494,6 +1572,7 @@ async function init() {
   }
 
   setAircraftFromLocation(config.defaultLocation);
+  addNoFlyZoneOverlays();
 
   // Main flight simulation loop
   initMultiplayerAndGun();
@@ -1952,7 +2031,14 @@ function updateMultiplayerAndGun(dt) {
   }
 
   const hm = document.getElementById("hitMarker");
-  if (hm && performance.now() > mp.hitBannerUntil) hm.classList.add("hidden");
+  if (hm) {
+    if (activeNfzBanner) {
+      hm.textContent = activeNfzBanner;
+      hm.classList.remove("hidden");
+    } else if (performance.now() > mp.hitBannerUntil) {
+      hm.classList.add("hidden");
+    }
+  }
 
   const hpEl = document.getElementById("hpVal");
   const hitsEl = document.getElementById("hitsVal");
