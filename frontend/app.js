@@ -659,23 +659,23 @@ function getViolatedNoFlyZone(lat, lon) {
   return null;
 }
 
-// Real-world airports where safe landing & takeoff are allowed (~2.8 km radius)
+// Real-world airports where safe landing & takeoff are allowed (generous 5.5 km zone)
 const AIRPORTS = [
-  { code: "VABB", name: "Mumbai Intl", lat: 19.0896, lon: 72.8656, radiusM: 2800 },
-  { code: "VIDP", name: "New Delhi Intl", lat: 28.5562, lon: 77.1000, radiusM: 3200 },
-  { code: "VOBL", name: "Bengaluru Intl", lat: 13.1986, lon: 77.7066, radiusM: 3200 },
-  { code: "VOBM", name: "Belagavi Airport", lat: 15.8593, lon: 74.6183, radiusM: 2600 },
-  { code: "VOGO", name: "Goa Dabolim", lat: 15.3808, lon: 73.8314, radiusM: 2800 },
-  { code: "VIJP", name: "Jaipur Intl", lat: 26.8242, lon: 75.8122, radiusM: 2800 },
-  { code: "VOHS", name: "Hyderabad Intl", lat: 17.2403, lon: 78.4294, radiusM: 3200 },
-  { code: "VOMM", name: "Chennai Intl", lat: 12.9941, lon: 80.1709, radiusM: 2800 },
-  { code: "VECC", name: "Kolkata Intl", lat: 22.6547, lon: 88.4467, radiusM: 2800 },
-  { code: "VILH", name: "Leh Airport", lat: 34.1359, lon: 77.5465, radiusM: 2800 },
-  { code: "KSFO", name: "San Francisco Intl", lat: 37.6213, lon: -122.3790, radiusM: 3200 },
-  { code: "OMDB", name: "Dubai Intl", lat: 25.2532, lon: 55.3657, radiusM: 3200 },
-  { code: "EGLL", name: "London Heathrow", lat: 51.4700, lon: -0.4543, radiusM: 3200 },
-  { code: "RJTT", name: "Tokyo Haneda", lat: 35.5494, lon: 139.7798, radiusM: 3200 },
-  { code: "KJFK", name: "JFK New York", lat: 40.6413, lon: -73.7781, radiusM: 3200 },
+  { code: "VABB", name: "Mumbai Intl", lat: 19.0896, lon: 72.8656, radiusM: 5500 },
+  { code: "VIDP", name: "New Delhi Intl", lat: 28.5562, lon: 77.1000, radiusM: 5500 },
+  { code: "VOBL", name: "Bengaluru Intl", lat: 13.1986, lon: 77.7066, radiusM: 5500 },
+  { code: "VOBM", name: "Belagavi Airport", lat: 15.8593, lon: 74.6183, radiusM: 5500 },
+  { code: "VOGO", name: "Goa Dabolim", lat: 15.3808, lon: 73.8314, radiusM: 5500 },
+  { code: "VIJP", name: "Jaipur Intl", lat: 26.8242, lon: 75.8122, radiusM: 5500 },
+  { code: "VOHS", name: "Hyderabad Intl", lat: 17.2403, lon: 78.4294, radiusM: 5500 },
+  { code: "VOMM", name: "Chennai Intl", lat: 12.9941, lon: 80.1709, radiusM: 5500 },
+  { code: "VECC", name: "Kolkata Intl", lat: 22.6547, lon: 88.4467, radiusM: 5500 },
+  { code: "VILH", name: "Leh Airport", lat: 34.1359, lon: 77.5465, radiusM: 5500 },
+  { code: "KSFO", name: "San Francisco Intl", lat: 37.6213, lon: -122.3790, radiusM: 5500 },
+  { code: "OMDB", name: "Dubai Intl", lat: 25.2532, lon: 55.3657, radiusM: 5500 },
+  { code: "EGLL", name: "London Heathrow", lat: 51.4700, lon: -0.4543, radiusM: 5500 },
+  { code: "RJTT", name: "Tokyo Haneda", lat: 35.5494, lon: 139.7798, radiusM: 5500 },
+  { code: "KJFK", name: "JFK New York", lat: 40.6413, lon: -73.7781, radiusM: 5500 },
 ];
 let activeLandingBanner = "";
 let activeLandingUntil = 0;
@@ -683,6 +683,12 @@ let activeLandingUntil = 0;
 function getAirportAt(lat, lon) {
   for (const ap of AIRPORTS) {
     if (haversineMeters(lat, lon, ap.lat, ap.lon) <= ap.radiusM) return ap;
+  }
+  // Also allow landing if the currently selected AIRSPACE search result is an airport
+  if (activeLocation && /airport|intl|international|aerodrome|airbase|airfield/i.test(activeLocation.name || "")) {
+    if (haversineMeters(lat, lon, activeLocation.lat, activeLocation.lon) <= 5500) {
+      return { code: "RWY", name: activeLocation.name, lat: activeLocation.lat, lon: activeLocation.lon, radiusM: 5500 };
+    }
   }
   return null;
 }
@@ -1402,14 +1408,14 @@ function stepPhysicsFixed(dt) {
       triggerCrash(state.speedMs, state.verticalSpeedMs, phys.carto);
       return;
     }
-    if (state.speedMs > 68 && (keys.has("KeyS") || keys.has("ArrowDown") || touchInput.pitch > 0.2)) {
+    if (state.speedMs > 55 && (keys.has("KeyS") || keys.has("ArrowDown") || touchInput.pitch > 0.2)) {
       state.onGround = false;
     } else {
       state.pitchDeg = 0;
       state.rollDeg = 0;
       state.verticalSpeedMs = 0;
-      if (state.throttle <= 0.22 && !state.afterburner) {
-        state.speedMs = Math.max(0, state.speedMs - 18 * dt);
+      if (state.throttle <= 0.3 && !state.afterburner) {
+        state.speedMs = Math.max(0, state.speedMs - 24 * dt);
       }
       Cesium.Cartesian3.fromRadians(phys.carto.longitude, phys.carto.latitude, state.groundAlt + 3, undefined, state.position);
       phys.carto.height = state.groundAlt + 3;
@@ -1417,16 +1423,17 @@ function stepPhysicsFixed(dt) {
     return;
   }
 
-  if (phys.carto.height <= state.groundAlt + 3) {
-    const gentleTouchdown = state.verticalSpeedMs > -18 && Math.abs(state.rollDeg) < 24;
+  if (phys.carto.height <= state.groundAlt + 4) {
+    const gentleTouchdown = state.verticalSpeedMs > -38 && Math.abs(state.rollDeg) < 35;
     if (ap && gentleTouchdown) {
       state.onGround = true;
       state.pitchDeg = 0;
       state.rollDeg = 0;
       state.verticalSpeedMs = 0;
+      state.throttle = Math.min(state.throttle, 0.22);
       Cesium.Cartesian3.fromRadians(phys.carto.longitude, phys.carto.latitude, state.groundAlt + 3, undefined, state.position);
-      activeLandingBanner = `LANDED AT ${ap.code} · ${ap.name.toUpperCase()}`;
-      activeLandingUntil = performance.now() + 3500;
+      activeLandingBanner = `LANDED AT ${ap.code} · SHIFT/S TO TAKEOFF`;
+      activeLandingUntil = performance.now() + 4000;
     } else {
       triggerCrash(state.speedMs, state.verticalSpeedMs, phys.carto);
     }
