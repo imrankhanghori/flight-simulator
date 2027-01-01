@@ -2233,6 +2233,7 @@ const _mpScratch = {
 };
 
 function updateMultiplayerAndGun(dt) {
+  const nowMs = performance.now();
   const lobbyOpen = !document.getElementById("lobbyOverlay")?.classList.contains("hidden");
   mp.gunCooldown = Math.max(0, mp.gunCooldown - dt);
   if (!lobbyOpen && (keys.has("KeyG") || touchInput.gun) && mp.gunCooldown <= 0) {
@@ -2353,7 +2354,6 @@ function updateMultiplayerAndGun(dt) {
     }));
   }
 
-  const nowMs = performance.now();
   const lerp = Math.min(1, dt * 11);
   let nearestFlybyDist = Infinity;
   let nearestFlybySpeed = 220;
