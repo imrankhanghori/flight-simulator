@@ -2169,6 +2169,7 @@ function initMultiplayerAndGun() {
       e.stopPropagation();
       const open = mainToolbar.classList.toggle("open");
       mobileMenuBtn.classList.toggle("active", open);
+      document.body.classList.toggle("mobile-menu-open", open);
     });
     document.addEventListener("click", (e) => {
       if (
@@ -2178,6 +2179,7 @@ function initMultiplayerAndGun() {
       ) {
         mainToolbar.classList.remove("open");
         mobileMenuBtn.classList.remove("active");
+        document.body.classList.remove("mobile-menu-open");
       }
     });
   }

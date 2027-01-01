@@ -839,8 +839,7 @@ kbd {
     gap: 6px;
   }
   .brand-title {
-    font-size: 0.74rem;
-    letter-spacing: 0.08em;
+    display: none;
   }
   #mapModeBadge {
     display: none;
@@ -891,12 +890,17 @@ kbd {
     height: 22px;
   }
   .hud-panel {
-    top: 96px;
+    display: none;
+    top: 158px;
     transform: none;
-    width: 104px;
-    padding: 6px 8px;
-    border-radius: 7px;
-    background: rgba(7, 14, 20, 0.48);
+    width: 118px;
+    padding: 7px 9px;
+    border-radius: 8px;
+    background: rgba(7, 14, 20, 0.88);
+    z-index: 61;
+  }
+  body.mobile-menu-open .hud-panel {
+    display: block;
   }
   .hud-left {
     left: 8px;
@@ -918,14 +922,14 @@ kbd {
     margin-top: 5px;
   }
   .radar-wrap {
-    top: 190px;
+    top: 48px;
     right: 8px;
     bottom: auto;
     padding: 3px;
   }
   #radarCanvas {
-    width: 72px;
-    height: 72px;
+    width: 68px;
+    height: 68px;
   }
   .radar-caption {
     bottom: -12px;
@@ -950,20 +954,21 @@ kbd {
     height: 20px;
   }
   .hud-panel {
-    top: 48px;
-    width: 106px;
-    padding: 5px 7px;
+    top: 112px;
+    width: 112px;
+    padding: 6px 8px;
   }
   .hud-value {
     font-size: 0.96rem;
   }
   .radar-wrap {
-    top: 48px;
-    right: 120px;
+    top: 46px;
+    right: 8px;
+    bottom: auto;
   }
   #radarCanvas {
-    width: 62px;
-    height: 62px;
+    width: 60px;
+    height: 60px;
   }
   .joystick-base {
     width: 82px;
@@ -1188,13 +1193,13 @@ kbd {
 
 @media (pointer: coarse), (max-width: 900px) {
   .radar-wrap {
-    top: 190px;
+    top: 48px;
     right: 8px;
     bottom: auto;
     padding: 3px;
   }
   #radarCanvas {
-    width: 72px;
-    height: 72px;
+    width: 68px;
+    height: 68px;
   }
 }
