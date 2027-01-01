@@ -2485,20 +2485,21 @@ function spawnSingleBot(botId, index) {
   const myLat = Cesium.Math.toDegrees(myCarto.latitude);
   const myLon = Cesium.Math.toDegrees(myCarto.longitude);
   const cosLat = Math.max(0.2, Math.cos(myLat * DEG2RAD));
-  const angle = (state.headingDeg + (index - 1) * 32) * DEG2RAD;
-  const distM = 700 + index * 190;
+  // Spawn ahead of player's nose facing back toward the player for front-side engagements
+  const angle = (state.headingDeg + (index - 1) * 20) * DEG2RAD;
+  const distM = 950 + index * 250;
   const dNorth = Math.cos(angle) * distM;
   const dEast = Math.sin(angle) * distM;
-  const alt = Math.max(state.groundAlt + 180, myCarto.height + (index - 1) * 45);
+  const alt = Math.max(state.groundAlt + 180, myCarto.height + (index - 1) * 40);
 
   const botState = {
     lon: myLon + dEast / (111000 * cosLat),
     lat: myLat + dNorth / 111000,
     alt,
-    hdg: (state.headingDeg + 150 + index * 35) % 360,
+    hdg: (state.headingDeg + 180 + (index - 1) * 12) % 360,
     pitch: 0,
     roll: 0,
-    speed: 138 + index * 12,
+    speed: 145 + index * 10,
     crashed: false,
     hp: MAX_BULLET_HP,
   };
@@ -2554,22 +2555,39 @@ function updateBots(dt) {
     bot.lastPacketAt = nowMs;
 
     const cosLat = Math.max(0.2, Math.cos(t.lat * DEG2RAD));
-    const dEast = (myLon - t.lon) * 111000 * cosLat;
-    const dNorth = (myLat - t.lat) * 111000;
-    const distM = Math.hypot(dEast, dNorth);
-    const bearingToMe = (Math.atan2(dEast, dNorth) * RAD2DEG + 360) % 360;
+    const myHdgRad = state.headingDeg * DEG2RAD;
+    const myFwdE = Math.sin(myHdgRad);
+    const myFwdN = Math.cos(myHdgRad);
 
-    // Easy-mode steering: lazily circles around player if close, gently turns toward player if far
-    let desiredHdg = bearingToMe;
-    if (distM < 420) {
-      desiredHdg = (bearingToMe + (i % 2 === 0 ? 115 : -115) + 360) % 360;
+    // Relative vector from player -> bot
+    const toBotE = (t.lon - myLon) * 111000 * cosLat;
+    const toBotN = (t.lat - myLat) * 111000;
+    const distM = Math.hypot(toBotE, toBotN);
+    // Positive = bot is in FRONT of player; negative = bot fell BEHIND player
+    const alongPlayerFwd = toBotE * myFwdE + toBotN * myFwdN;
+    const inFrontCos = distM > 1 ? alongPlayerFwd / distM : 0;
+
+    // If a bot falls far behind or out of sight, reposition it ahead so fights stay front-side
+    if (alongPlayerFwd < -650 || distM > 2400) {
+      spawnSingleBot(id, i);
+      continue;
     }
-    const diff = shortestAngleDiffDeg(desiredHdg, t.hdg);
-    const turnRate = 24; // gentle easy-mode turn rate (deg/s)
-    t.hdg = (t.hdg + Cesium.Math.clamp(diff, -turnRate * dt, turnRate * dt) + 360) % 360;
-    t.roll = Cesium.Math.clamp(diff * 0.75, -36, 36);
 
-    const targetAlt = Math.max(state.groundAlt + 150, myAlt + (i - 1) * 40);
+    // Aim toward a lead point ~550m in FRONT of the player for exciting head-on passes
+    const leadE = myLon * 111000 * cosLat + myFwdE * 550;
+    const leadN = myLat * 111000 + myFwdN * 550;
+    const dEast = leadE - t.lon * 111000 * cosLat;
+    const dNorth = leadN - t.lat * 111000;
+    const desiredHdg = distM < 280
+      ? (state.headingDeg + (i % 2 === 0 ? 150 : -150) + 360) % 360
+      : (Math.atan2(dEast, dNorth) * RAD2DEG + 360) % 360;
+
+    const diff = shortestAngleDiffDeg(desiredHdg, t.hdg);
+    const turnRate = 30;
+    t.hdg = (t.hdg + Cesium.Math.clamp(diff, -turnRate * dt, turnRate * dt) + 360) % 360;
+    t.roll = Cesium.Math.clamp(diff * 0.75, -38, 38);
+
+    const targetAlt = Math.max(state.groundAlt + 150, myAlt + (i - 1) * 35);
     const altDiff = targetAlt - t.alt;
     t.pitch = Cesium.Math.clamp(altDiff * 0.08, -14, 14);
 
@@ -2581,10 +2599,17 @@ function updateBots(dt) {
     t.lon += (Math.sin(hRad) * horiz) / (111000 * cosLat);
     t.alt = Math.max(state.groundAlt + 110, t.alt + t.speed * Math.sin(pRad) * dt);
 
-    // Easy-mode gunfire: occasional inaccurate burst when roughly pointing near player
-    bot.fireTimer = (bot.fireTimer || 2.0) - dt;
-    if (!state.crashed && !state.paused && distM < 1400 && distM > 140 && Math.abs(diff) < 30 && bot.fireTimer <= 0) {
-      bot.fireTimer = 1.9 + Math.random() * 1.4;
+    // Mostly fire from the player's front side (visible incoming tracers!)
+    bot.fireTimer = (bot.fireTimer || 1.6) - dt;
+    if (
+      !state.crashed &&
+      !state.paused &&
+      inFrontCos > 0.25 &&
+      distM < 1600 &&
+      distM > 160 &&
+      bot.fireTimer <= 0
+    ) {
+      bot.fireTimer = 1.6 + Math.random() * 1.2;
       const startPos = Cesium.Cartesian3.fromDegrees(t.lon, t.lat, t.alt);
       const aimPos = Cesium.Cartesian3.clone(state.position);
       // Generous easy-mode scatter so player can dodge easily
