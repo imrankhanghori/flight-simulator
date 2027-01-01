@@ -598,9 +598,10 @@ function applyFreeLayer(index) {
     tileHeight: 256,
   });
   activeImageryLayer = viewer.imageryLayers.addImageryProvider(provider);
-  activeImageryLayer.brightness = 1.04;
-  activeImageryLayer.contrast = 1.08;
-  activeImageryLayer.saturation = 1.06;
+  activeImageryLayer.brightness = 1.03;
+  activeImageryLayer.contrast = 1.16;
+  activeImageryLayer.saturation = 1.14;
+  activeImageryLayer.gamma = 0.96;
   ui.mapLayerBtn.textContent = `MAP: ${spec.label}`;
   setBadge(spec.badge, "live");
 }
@@ -1618,15 +1619,15 @@ async function init() {
   Cesium.RequestScheduler.maximumRequestsPerServer = 18;
   viewer.scene.postProcessStages.fxaa.enabled = false;
   viewer.scene.fog.enabled = true;
-  viewer.scene.fog.density = 0.00038;
+  viewer.scene.fog.density = 0.00018;
   viewer.scene.globe.showGroundAtmosphere = true;
   viewer.scene.globe.depthTestAgainstTerrain = false;
-  // Balanced LOD so ALL visible tiles sharpen uniformly without blurry rectangles
-  viewer.scene.globe.maximumScreenSpaceError = 3.0;
+  // Crisp LOD balanced against maxLevel 15 so ground is sharp without white tiles
+  viewer.scene.globe.maximumScreenSpaceError = 1.8;
   viewer.scene.globe.tileCacheSize = 1000;
   viewer.scene.globe.preloadSiblings = false;
   viewer.scene.globe.preloadAncestors = true;
-  viewer.scene.globe.loadingDescendantLimit = 6;
+  viewer.scene.globe.loadingDescendantLimit = 12;
 
   if (config.hasApiKey) {
     try {
