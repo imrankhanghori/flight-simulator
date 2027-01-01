@@ -2485,25 +2485,25 @@ function spawnSingleBot(botId, index) {
   const myLat = Cesium.Math.toDegrees(myCarto.latitude);
   const myLon = Cesium.Math.toDegrees(myCarto.longitude);
   const cosLat = Math.max(0.2, Math.cos(myLat * DEG2RAD));
-  // ALL 3 bots approach from the FRONT side in a wide spread (front-center, front-left, front-right)
+  // ALL 3 bots start right in front at easy targeting range (720–920 m ahead)
   let angleDeg = state.headingDeg;
-  let distM = 2000;
+  let distM = 750;
   let botHdg = (state.headingDeg + 180) % 360;
   let botSpeed = 165;
   if (index === 0) {
     angleDeg = state.headingDeg;
-    distM = 2000;
+    distM = 720;
     botHdg = (state.headingDeg + 180) % 360;
     botSpeed = 165;
   } else if (index === 1) {
-    angleDeg = (state.headingDeg - 28 + 360) % 360;
-    distM = 2200;
-    botHdg = (state.headingDeg + 165) % 360;
+    angleDeg = (state.headingDeg - 18 + 360) % 360;
+    distM = 880;
+    botHdg = (state.headingDeg + 170) % 360;
     botSpeed = 170;
   } else {
-    angleDeg = (state.headingDeg + 28) % 360;
-    distM = 2200;
-    botHdg = (state.headingDeg + 195) % 360;
+    angleDeg = (state.headingDeg + 18) % 360;
+    distM = 920;
+    botHdg = (state.headingDeg + 190) % 360;
     botSpeed = 170;
   }
   const angle = angleDeg * DEG2RAD;
@@ -2584,17 +2584,23 @@ function updateBots(dt) {
     const toMeN = (myLat - t.lat) * 111000;
     const distM = Math.hypot(toMeE, toMeN);
 
-    // All 3 bots stay in front of the player (front-center, front-left, front-right)
-    let aimOffsetE = myFwdE * 420;
-    let aimOffsetN = myFwdN * 420;
+    // Keep all 3 bots comfortably inside targeting range in front of the player
+    let aimOffsetE = myFwdE * 280;
+    let aimOffsetN = myFwdN * 280;
     if (i === 1) {
-      aimOffsetE += -myRightE * 280;
-      aimOffsetN += -myRightN * 280;
+      aimOffsetE += -myRightE * 150;
+      aimOffsetN += -myRightN * 150;
     } else if (i === 2) {
-      aimOffsetE += myRightE * 280;
-      aimOffsetN += myRightN * 280;
+      aimOffsetE += myRightE * 150;
+      aimOffsetN += myRightN * 150;
     }
-    t.speed = distM > 1400 ? Math.min(260, state.speedMs * 0.9) : Math.max(130, state.speedMs * 0.72 + 30);
+    if (distM > 1100) {
+      t.speed = Math.min(340, state.speedMs * 1.18 + 30);
+    } else if (distM < 450) {
+      t.speed = Math.max(120, state.speedMs * 0.85);
+    } else {
+      t.speed = Math.max(135, state.speedMs * 0.96);
+    }
 
     const dEast = toMeE + aimOffsetE;
     const dNorth = toMeN + aimOffsetN;
