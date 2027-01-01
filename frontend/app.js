@@ -2607,17 +2607,17 @@ function updateBots(dt) {
     const desiredSpeed = state.speedMs - forwardError * 0.18;
     t.speed = Cesium.Math.clamp(desiredSpeed, 110, 360);
 
-    const targetAlt = Math.max(state.groundAlt + 150, myAlt + (i - 1) * 30);
+    const targetAlt = Math.max(state.groundAlt + 150, myAlt + (i - 1) * 35);
     const altDiff = targetAlt - t.alt;
-    t.pitch = Cesium.Math.clamp(altDiff * 0.08, -14, 14);
+    t.pitch = Cesium.Math.clamp(altDiff * 0.35, -45, 45);
 
-    // Move bot continuously forward
+    // Move bot continuously forward & climb smoothly to match player at any altitude
     const hRad = t.hdg * DEG2RAD;
     const pRad = t.pitch * DEG2RAD;
     const horiz = t.speed * Math.cos(pRad) * dt;
     t.lat += (Math.cos(hRad) * horiz) / 111000;
     t.lon += (Math.sin(hRad) * horiz) / (111000 * cosLat);
-    t.alt = Math.max(state.groundAlt + 110, t.alt + t.speed * Math.sin(pRad) * dt);
+    t.alt = Math.max(state.groundAlt + 110, t.alt + t.speed * Math.sin(pRad) * dt + altDiff * Math.min(1, dt * 1.4));
 
     // Fire visible long-range orange tracer bursts from far in front (up to 3.2 km!)
     const inFront = (-toMeE * myFwdE - toMeN * myFwdN) > 0;
