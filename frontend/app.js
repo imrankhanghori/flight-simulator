@@ -2161,6 +2161,27 @@ function initMultiplayerAndGun() {
   const badge = document.getElementById("sessionBadge");
   const hint = document.getElementById("lobbyHint");
 
+  // Mobile settings gear toggle (hides/shows search, map, camera, sfx, reset, pause)
+  const mobileMenuBtn = document.getElementById("mobileMenuBtn");
+  const mainToolbar = document.getElementById("mainToolbar");
+  if (mobileMenuBtn && mainToolbar) {
+    mobileMenuBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const open = mainToolbar.classList.toggle("open");
+      mobileMenuBtn.classList.toggle("active", open);
+    });
+    document.addEventListener("click", (e) => {
+      if (
+        mainToolbar.classList.contains("open") &&
+        !mainToolbar.contains(e.target) &&
+        !mobileMenuBtn.contains(e.target)
+      ) {
+        mainToolbar.classList.remove("open");
+        mobileMenuBtn.classList.remove("active");
+      }
+    });
+  }
+
   const savedName = localStorage.getItem("fs_pilot_name") || "";
   if (nameInput) nameInput.value = savedName;
 

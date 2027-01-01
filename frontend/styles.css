@@ -761,52 +761,142 @@ kbd {
   box-shadow: 0 0 24px rgba(255, 85, 0, 0.75);
 }
 
+/* Mobile settings gear button (hidden on desktop PC) */
+.mobile-menu-btn {
+  display: none;
+  pointer-events: auto;
+  background: var(--hud-bg);
+  color: var(--hud-green);
+  border: 1px solid var(--hud-border);
+  border-radius: 8px;
+  width: 36px;
+  height: 34px;
+  font-size: 1.05rem;
+  line-height: 1;
+  align-items: center;
+  justify-content: center;
+  backdrop-filter: blur(8px);
+  cursor: pointer;
+}
+
+.mobile-menu-btn.active {
+  border-color: var(--hud-cyan);
+  background: rgba(16, 48, 58, 0.92);
+}
+
 @media (pointer: coarse), (max-width: 900px) {
   .touch-controls {
     display: flex;
+    bottom: max(12px, env(safe-area-inset-bottom));
+    padding: 0 12px;
+  }
+  .touch-caption {
+    display: none;
+  }
+  .joystick-base {
+    width: 90px;
+    height: 90px;
+  }
+  .joystick-knob {
+    width: 38px;
+    height: 38px;
+  }
+  .touch-btn.small {
+    width: 42px;
+    height: 42px;
+    font-size: 1.05rem;
+  }
+  .touch-btn.gun-btn {
+    font-size: 0.62rem;
+  }
+  .touch-btn.ab-btn {
+    width: 60px;
+    height: 60px;
+    font-size: 0.78rem;
+  }
+  .touch-throttle-row {
+    gap: 7px;
+  }
+  .touch-actions {
+    gap: 7px;
   }
   .controls-bar {
     display: none;
   }
+  .mobile-menu-btn {
+    display: flex;
+  }
   .topbar {
-    top: 8px;
+    top: 6px;
     left: 8px;
     right: 8px;
-    flex-wrap: wrap;
+    align-items: center;
+    flex-wrap: nowrap;
     gap: 6px;
   }
-  .brand,
-  .toolbar {
-    padding: 5px 8px;
+  .brand {
+    padding: 4px 8px;
     gap: 6px;
-    flex-wrap: wrap;
   }
   .brand-title {
-    font-size: 0.78rem;
+    font-size: 0.74rem;
+    letter-spacing: 0.08em;
   }
-  .badge {
-    font-size: 0.6rem;
-    padding: 1px 6px;
+  #mapModeBadge {
+    display: none;
+  }
+  .toolbar {
+    display: none;
+    position: fixed;
+    top: 46px;
+    right: 8px;
+    left: 8px;
+    z-index: 62;
+    padding: 10px;
+    gap: 8px;
+    flex-wrap: wrap;
+    background: rgba(7, 14, 20, 0.94);
+    border: 1px solid var(--hud-border);
+    border-radius: 10px;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+  }
+  .toolbar.open {
+    display: flex;
+  }
+  .search-wrap {
+    flex: 1 1 180px;
   }
   .place-search {
-    width: 132px;
-    font-size: 0.7rem;
+    width: 100%;
+    font-size: 0.78rem;
+    padding: 6px 26px 6px 10px;
+  }
+  .search-results {
+    width: 100%;
   }
   .hud-btn {
-    padding: 3px 7px;
-    font-size: 0.64rem;
+    padding: 6px 10px;
+    font-size: 0.7rem;
   }
   .compass-hud {
-    top: 96px;
+    top: 44px;
+    gap: 2px;
+  }
+  .compass-readout {
+    font-size: 0.66rem;
+    padding: 1px 7px;
   }
   .compass-viewport {
-    width: min(260px, 72vw);
-    height: 26px;
+    width: min(210px, 54vw);
+    height: 22px;
   }
   .hud-panel {
-    top: 40%;
-    width: 112px;
-    padding: 7px 9px;
+    top: 96px;
+    transform: none;
+    width: 104px;
+    padding: 6px 8px;
+    border-radius: 7px;
+    background: rgba(7, 14, 20, 0.48);
   }
   .hud-left {
     left: 8px;
@@ -814,17 +904,82 @@ kbd {
   .hud-right {
     right: 8px;
   }
+  .hud-label {
+    font-size: 0.54rem;
+  }
   .hud-value {
-    font-size: 1.15rem;
+    font-size: 1.02rem;
   }
   .hud-sub {
-    font-size: 0.6rem;
+    font-size: 0.56rem;
+    margin-top: 2px;
+  }
+  .throttle-wrap {
+    margin-top: 5px;
+  }
+  .radar-wrap {
+    top: 190px;
+    right: 8px;
+    bottom: auto;
+    padding: 3px;
+  }
+  #radarCanvas {
+    width: 72px;
+    height: 72px;
+  }
+  .radar-caption {
+    bottom: -12px;
+    font-size: 0.5rem;
   }
   .cesium-widget-credits {
-    bottom: 4px !important;
+    bottom: 2px !important;
     left: 50% !important;
     transform: translateX(-50%);
-    font-size: 9px !important;
+    font-size: 8px !important;
+    opacity: 0.8;
+  }
+}
+
+/* Landscape phone optimization: wide unobstructed center sky */
+@media (pointer: coarse) and (orientation: landscape), (max-width: 920px) and (max-height: 460px) {
+  .compass-hud {
+    top: 6px;
+  }
+  .compass-viewport {
+    width: 190px;
+    height: 20px;
+  }
+  .hud-panel {
+    top: 48px;
+    width: 106px;
+    padding: 5px 7px;
+  }
+  .hud-value {
+    font-size: 0.96rem;
+  }
+  .radar-wrap {
+    top: 48px;
+    right: 120px;
+  }
+  #radarCanvas {
+    width: 62px;
+    height: 62px;
+  }
+  .joystick-base {
+    width: 82px;
+    height: 82px;
+  }
+  .joystick-knob {
+    width: 34px;
+    height: 34px;
+  }
+  .touch-btn.small {
+    width: 38px;
+    height: 38px;
+  }
+  .touch-btn.ab-btn {
+    width: 54px;
+    height: 54px;
   }
 }
 
@@ -1033,13 +1188,13 @@ kbd {
 
 @media (pointer: coarse), (max-width: 900px) {
   .radar-wrap {
-    top: 132px;
+    top: 190px;
     right: 8px;
     bottom: auto;
-    padding: 4px;
+    padding: 3px;
   }
   #radarCanvas {
-    width: 82px;
-    height: 82px;
+    width: 72px;
+    height: 72px;
   }
 }

@@ -8,7 +8,7 @@
     rel="stylesheet"
     href="https://cesium.com/downloads/cesiumjs/releases/1.124/Build/Cesium/Widgets/widgets.css"
   />
-  <link rel="stylesheet" href="/styles.css?v=6" />
+  <link rel="stylesheet" href="/styles.css?v=7" />
 </head>
 <body>
   <div id="cesiumContainer"></div>
@@ -22,7 +22,9 @@
       <button id="sessionBadge" class="badge session-badge" type="button" title="Click to change pilot username">ONLINE</button>
     </div>
 
-    <div class="toolbar">
+    <button id="mobileMenuBtn" class="mobile-menu-btn" type="button" aria-label="Settings & Search">⚙</button>
+
+    <div id="mainToolbar" class="toolbar">
       <label class="loc-label" for="placeSearch">AIRSPACE</label>
       <div class="search-wrap">
         <input
@@ -164,6 +166,6 @@
   </footer>
 
   <script src="https://cesium.com/downloads/cesiumjs/releases/1.124/Build/Cesium/Cesium.js"></script>
-  <script src="/app.js?v=46"></script>
+  <script src="/app.js?v=47"></script>
 </body>
 </html>
