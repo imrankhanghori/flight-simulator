@@ -1786,11 +1786,13 @@ function fireLocalGun() {
   spawnTracer(startPos, vel, true);
   playGunSound();
 
-  if (mp.ws && mp.ws.readyState === WebSocket.OPEN) {
+  const nowFire = performance.now();
+  if (mp.ws && mp.ws.readyState === WebSocket.OPEN && nowFire - _mpScratch.lastFireSendAt >= 110) {
+    _mpScratch.lastFireSendAt = nowFire;
     mp.ws.send(JSON.stringify({
       type: "fire",
-      pos: [startPos.x, startPos.y, startPos.z],
-      vel: [vel.x, vel.y, vel.z],
+      pos: [Math.round(startPos.x), Math.round(startPos.y), Math.round(startPos.z)],
+      vel: [Math.round(vel.x), Math.round(vel.y), Math.round(vel.z)],
     }));
   }
 }
@@ -2184,6 +2186,23 @@ function initMultiplayerAndGun() {
   });
 }
 
+const _mpScratch = {
+  hpr: new Cesium.HeadingPitchRoll(),
+  frame: new Cesium.Matrix4(),
+  pos: new Cesium.Cartesian3(),
+  rPos: new Cesium.Cartesian3(),
+  prevPos: new Cesium.Cartesian3(),
+  step: new Cesium.Cartesian3(),
+  screen: new Cesium.Cartesian2(),
+  yawFixUser: Cesium.Matrix4.fromRotationTranslation(Cesium.Matrix3.fromRotationZ(Math.PI)),
+  yawFixNone: Cesium.Matrix4.IDENTITY,
+  lastFireSendAt: 0,
+  hitMarkerEl: null,
+  hpEl: null,
+  hitsEl: null,
+  radarCapEl: null,
+};
+
 function updateMultiplayerAndGun(dt) {
   const lobbyOpen = !document.getElementById("lobbyOverlay")?.classList.contains("hidden");
   mp.gunCooldown = Math.max(0, mp.gunCooldown - dt);
@@ -2200,19 +2219,19 @@ function updateMultiplayerAndGun(dt) {
       mp.tracers.splice(i, 1);
       continue;
     }
-    const prevPos = Cesium.Cartesian3.clone(t.pos);
-    const step = Cesium.Cartesian3.multiplyByScalar(t.vel, dt, new Cesium.Cartesian3());
-    Cesium.Cartesian3.add(t.pos, step, t.pos);
+    Cesium.Cartesian3.clone(t.pos, _mpScratch.prevPos);
+    Cesium.Cartesian3.multiplyByScalar(t.vel, dt, _mpScratch.step);
+    Cesium.Cartesian3.add(t.pos, _mpScratch.step, t.pos);
     t.pt.position = t.pos;
 
     if (t.isLocal) {
       for (const [rid, remote] of mp.remotes.entries()) {
         if (!remote.current || remote.crashed) continue;
-        const rPos = Cesium.Cartesian3.fromDegrees(remote.current.lon, remote.current.lat, remote.current.alt);
-        if (pointToSegmentDistance(rPos, prevPos, t.pos) < 34) {
+        Cesium.Cartesian3.fromDegrees(remote.current.lon, remote.current.lat, remote.current.alt, undefined, _mpScratch.rPos);
+        if (pointToSegmentDistance(_mpScratch.rPos, _mpScratch.prevPos, t.pos) < 34) {
           mp.hits += 1;
           remote.hp = Math.max(0, (typeof remote.hp === "number" ? remote.hp : MAX_BULLET_HP) - 1);
-          const hm = document.getElementById("hitMarker");
+          const hm = _mpScratch.hitMarkerEl || (_mpScratch.hitMarkerEl = document.getElementById("hitMarker"));
           if (hm) {
             hm.textContent = `HIT! ${remote.name}`;
             hm.classList.remove("hidden");
@@ -2229,7 +2248,7 @@ function updateMultiplayerAndGun(dt) {
     }
   }
 
-  const hm = document.getElementById("hitMarker");
+  const hm = _mpScratch.hitMarkerEl || (_mpScratch.hitMarkerEl = document.getElementById("hitMarker"));
   if (hm) {
     if (activeNfzBanner) {
       hm.textContent = activeNfzBanner;
@@ -2242,25 +2261,26 @@ function updateMultiplayerAndGun(dt) {
     }
   }
 
-  const hpEl = document.getElementById("hpVal");
-  const hitsEl = document.getElementById("hitsVal");
+  const hpEl = _mpScratch.hpEl || (_mpScratch.hpEl = document.getElementById("hpVal"));
+  const hitsEl = _mpScratch.hitsEl || (_mpScratch.hitsEl = document.getElementById("hitsVal"));
   if (hpEl) hpEl.textContent = String(Math.round((mp.hp / MAX_BULLET_HP) * 100));
   if (hitsEl) hitsEl.textContent = String(mp.hits);
 
+  // Send compact state at 10 Hz (cuts Render free-tier WS load in half; dead-reckoning keeps 60 FPS smooth)
   mp.sendAccum += dt;
-  if (mp.ws && mp.ws.readyState === WebSocket.OPEN && state.position && mp.sendAccum >= 0.05) {
+  if (mp.ws && mp.ws.readyState === WebSocket.OPEN && state.position && mp.sendAccum >= 0.1) {
     mp.sendAccum = 0;
     const carto = Cesium.Cartographic.fromCartesian(state.position);
     mp.ws.send(JSON.stringify({
       type: "state",
       state: {
-        lon: Cesium.Math.toDegrees(carto.longitude),
-        lat: Cesium.Math.toDegrees(carto.latitude),
-        alt: carto.height,
-        hdg: state.headingDeg,
-        pitch: state.pitchDeg,
-        roll: state.rollDeg,
-        speed: state.speedMs,
+        lon: Number(Cesium.Math.toDegrees(carto.longitude).toFixed(5)),
+        lat: Number(Cesium.Math.toDegrees(carto.latitude).toFixed(5)),
+        alt: Math.round(carto.height * 10) / 10,
+        hdg: Math.round(state.headingDeg * 10) / 10,
+        pitch: Math.round(state.pitchDeg * 10) / 10,
+        roll: Math.round(state.rollDeg * 10) / 10,
+        speed: Math.round(state.speedMs),
         crashed: state.crashed,
         hp: mp.hp,
       },
@@ -2268,7 +2288,7 @@ function updateMultiplayerAndGun(dt) {
   }
 
   const nowMs = performance.now();
-  const lerp = Math.min(1, dt * 12);
+  const lerp = Math.min(1, dt * 11);
   let nearestFlybyDist = Infinity;
   let nearestFlybySpeed = 220;
   for (const remote of mp.remotes.values()) {
@@ -2276,8 +2296,8 @@ function updateMultiplayerAndGun(dt) {
 
     if (remote.target.crashed) {
       if (!remote.crashed) {
-        const boomPos = Cesium.Cartesian3.fromDegrees(remote.current.lon, remote.current.lat, remote.current.alt);
-        spawnRemoteExplosion(boomPos);
+        Cesium.Cartesian3.fromDegrees(remote.current.lon, remote.current.lat, remote.current.alt, undefined, _mpScratch.pos);
+        spawnRemoteExplosion(_mpScratch.pos);
       }
       remote.crashed = true;
       if (remote.model) remote.model.show = false;
@@ -2291,7 +2311,6 @@ function updateMultiplayerAndGun(dt) {
       remote.hp = remote.target.hp;
     }
 
-    // Dead-reckoning: extrapolate target forward between packets so remote planes stay smooth & never freeze
     const ageSec = Math.min(0.6, Math.max(0, (nowMs - (remote.lastPacketAt || nowMs)) / 1000));
     const speedMs = Number(remote.target.speed || 0);
     let predLon = remote.target.lon;
@@ -2316,7 +2335,8 @@ function updateMultiplayerAndGun(dt) {
     remote.current.pitch += (remote.target.pitch - remote.current.pitch) * lerp;
     remote.current.roll += (remote.target.roll - remote.current.roll) * lerp;
 
-    const pos = Cesium.Cartesian3.fromDegrees(remote.current.lon, remote.current.lat, remote.current.alt);
+    Cesium.Cartesian3.fromDegrees(remote.current.lon, remote.current.lat, remote.current.alt, undefined, _mpScratch.pos);
+    const pos = _mpScratch.pos;
     if (!remote.crashed && state.position) {
       const rd = Cesium.Cartesian3.distance(state.position, pos);
       if (rd < nearestFlybyDist) {
@@ -2325,22 +2345,17 @@ function updateMultiplayerAndGun(dt) {
       }
     }
     if (remote.model) {
-      const hpr = new Cesium.HeadingPitchRoll(
-        getCesiumHeadingRad(remote.current.hdg),
-        remote.current.pitch * DEG2RAD,
-        remote.current.roll * DEG2RAD
-      );
-      const frame = Cesium.Transforms.headingPitchRollToFixedFrame(pos, hpr);
-      const yawFix = remote.isUserGltf
-        ? Cesium.Matrix4.fromRotationTranslation(Cesium.Matrix3.fromRotationZ(Math.PI))
-        : Cesium.Matrix4.IDENTITY;
-      remote.model.modelMatrix = Cesium.Matrix4.multiply(frame, yawFix, new Cesium.Matrix4());
+      _mpScratch.hpr.heading = getCesiumHeadingRad(remote.current.hdg);
+      _mpScratch.hpr.pitch = remote.current.pitch * DEG2RAD;
+      _mpScratch.hpr.roll = remote.current.roll * DEG2RAD;
+      Cesium.Transforms.headingPitchRollToFixedFrame(pos, _mpScratch.hpr, undefined, undefined, _mpScratch.frame);
+      const yawFix = remote.isUserGltf ? _mpScratch.yawFixUser : _mpScratch.yawFixNone;
+      Cesium.Matrix4.multiply(_mpScratch.frame, yawFix, remote.model.modelMatrix);
       remote.model.show = true;
     }
 
     if (remote.tagEl) {
-      const remoteHp = typeof remote.hp === "number" ? remote.hp : MAX_BULLET_HP;
-      const screen = Cesium.SceneTransforms.worldToWindowCoordinates(viewer.scene, pos);
+      const screen = Cesium.SceneTransforms.worldToWindowCoordinates(viewer.scene, pos, _mpScratch.screen);
       const onScreen = screen && screen.x > -40 && screen.x < window.innerWidth + 40 && screen.y > -40 && screen.y < window.innerHeight + 40;
       if (onScreen && !remote.crashed) {
         remote.tagEl.textContent = remote.name;
@@ -2352,7 +2367,6 @@ function updateMultiplayerAndGun(dt) {
       }
     }
 
-    // Mid-air plane-to-plane collision -> BOTH planes blast & destroy!
     if (
       !state.crashed &&
       !remote.crashed &&
@@ -2367,7 +2381,6 @@ function updateMultiplayerAndGun(dt) {
       if (mp.ws && mp.ws.readyState === WebSocket.OPEN) {
         mp.ws.send(JSON.stringify({ type: "collided", targetId: remote.id }));
       }
-      const hm = document.getElementById("hitMarker");
       if (hm) {
         hm.textContent = `COLLIDED WITH ${remote.name}!`;
         hm.classList.remove("hidden");

@@ -1,4 +1,5 @@
 import os
+import asyncio
 import json
 import secrets
 from pathlib import Path
@@ -278,17 +279,22 @@ async def _broadcast_room(session_id: str, message: dict, exclude_id: str = ""):
     room = ROOMS.get(session_id)
     if not room:
         return
-    dead = []
-    payload = json.dumps(message)
-    for pid, info in list(room.items()):
-        if pid == exclude_id:
-            continue
+    payload = json.dumps(message, separators=(",", ":"))
+    targets = [(pid, info["ws"]) for pid, info in list(room.items()) if pid != exclude_id]
+    if not targets:
+        return
+
+    async def _send_one(pid, ws):
         try:
-            await info["ws"].send_text(payload)
+            await asyncio.wait_for(ws.send_text(payload), timeout=0.5)
+            return None
         except Exception:
-            dead.append(pid)
-    for pid in dead:
-        room.pop(pid, None)
+            return pid
+
+    results = await asyncio.gather(*(_send_one(pid, ws) for pid, ws in targets))
+    for pid in results:
+        if pid is not None:
+            room.pop(pid, None)
 
 
 @app.websocket("/ws")
