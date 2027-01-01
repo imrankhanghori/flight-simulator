@@ -2584,32 +2584,28 @@ function updateBots(dt) {
     const toMeN = (myLat - t.lat) * 111000;
     const distM = Math.hypot(toMeE, toMeN);
 
-    // Keep all 3 bots comfortably inside targeting range in front of the player
-    let aimOffsetE = myFwdE * 280;
-    let aimOffsetN = myFwdN * 280;
-    if (i === 1) {
-      aimOffsetE += -myRightE * 150;
-      aimOffsetN += -myRightN * 150;
-    } else if (i === 2) {
-      aimOffsetE += myRightE * 150;
-      aimOffsetN += myRightN * 150;
-    }
-    if (distM > 1100) {
-      t.speed = Math.min(340, state.speedMs * 1.18 + 30);
-    } else if (distM < 450) {
-      t.speed = Math.max(120, state.speedMs * 0.85);
-    } else {
-      t.speed = Math.max(135, state.speedMs * 0.96);
-    }
+    // Smooth forward-weaving slot ahead of the player (no tight circling/hexagon loops!)
+    const sway = Math.sin(nowMs * 0.00055 + i * 2.1) * 140;
+    const slotFwd = 740 + i * 110;
+    const slotSide = (i === 0 ? 0 : i === 1 ? -240 : 240) + sway;
 
-    const dEast = toMeE + aimOffsetE;
-    const dNorth = toMeN + aimOffsetN;
-    const desiredHdg = (Math.atan2(dEast, dNorth) * RAD2DEG + 360) % 360;
+    const targetE = toMeE + myFwdE * slotFwd + myRightE * slotSide;
+    const targetN = toMeN + myFwdN * slotFwd + myRightN * slotSide;
+    const slotDist = Math.hypot(targetE, targetN);
+
+    // Fly toward the moving front slot; when close to the slot, match the player's heading smoothly
+    const slotBearing = (Math.atan2(targetE, targetN) * RAD2DEG + 360) % 360;
+    const desiredHdg = slotDist < 190 ? state.headingDeg : slotBearing;
 
     const diff = shortestAngleDiffDeg(desiredHdg, t.hdg);
-    const turnRate = 32;
+    const turnRate = 38;
     t.hdg = (t.hdg + Cesium.Math.clamp(diff, -turnRate * dt, turnRate * dt) + 360) % 360;
-    t.roll = Cesium.Math.clamp(diff * 0.75, -42, 42);
+    t.roll = Cesium.Math.clamp(diff * 0.7, -36, 36);
+
+    // Smooth speed matching so bots stay naturally inside easy targeting distance in front of you
+    const forwardError = (-toMeE * myFwdE - toMeN * myFwdN) - slotFwd;
+    const desiredSpeed = state.speedMs - forwardError * 0.18;
+    t.speed = Cesium.Math.clamp(desiredSpeed, 110, 360);
 
     const targetAlt = Math.max(state.groundAlt + 150, myAlt + (i - 1) * 30);
     const altDiff = targetAlt - t.alt;
