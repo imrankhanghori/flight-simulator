@@ -2260,7 +2260,10 @@ function updateMultiplayerAndGun(dt) {
         Cesium.Cartesian3.fromDegrees(remote.current.lon, remote.current.lat, remote.current.alt, undefined, _mpScratch.rPos);
         if (pointToSegmentDistance(_mpScratch.rPos, _mpScratch.prevPos, t.pos) < 34) {
           mp.hits += 1;
-          remote.hp = Math.max(0, (typeof remote.hp === "number" ? remote.hp : MAX_BULLET_HP) - 1);
+          // 1 bullet instantly kills AI bots; multiplayer players still take 5 bullets
+          remote.hp = remote.isBot
+            ? 0
+            : Math.max(0, (typeof remote.hp === "number" ? remote.hp : MAX_BULLET_HP) - 1);
           const hm = _mpScratch.hitMarkerEl || (_mpScratch.hitMarkerEl = document.getElementById("hitMarker"));
           if (remote.isBot) {
             remote.target.hp = remote.hp;
