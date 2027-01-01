@@ -359,6 +359,7 @@ window.addEventListener("keydown", (e) => {
   if (e.repeat) return;
   soundEngine.unlock();
   if (code === "KeyM") cycleMapLayer();
+  if (code === "KeyJ") toggleBots();
   if (code === "KeyU") soundEngine.toggleMute();
   if (code === "KeyC") cycleCamera();
   if (code === "KeyR") resetFlight();
@@ -2164,6 +2165,10 @@ function initMultiplayerAndGun() {
   // Mobile settings gear toggle (hides/shows search, map, camera, sfx, reset, pause)
   const mobileMenuBtn = document.getElementById("mobileMenuBtn");
   const mainToolbar = document.getElementById("mainToolbar");
+  const botsBtn = document.getElementById("botsBtn");
+  if (botsBtn) {
+    botsBtn.addEventListener("click", () => toggleBots());
+  }
   if (mobileMenuBtn && mainToolbar) {
     mobileMenuBtn.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -2256,18 +2261,55 @@ function updateMultiplayerAndGun(dt) {
           mp.hits += 1;
           remote.hp = Math.max(0, (typeof remote.hp === "number" ? remote.hp : MAX_BULLET_HP) - 1);
           const hm = _mpScratch.hitMarkerEl || (_mpScratch.hitMarkerEl = document.getElementById("hitMarker"));
-          if (hm) {
-            hm.textContent = `HIT! ${remote.name}`;
-            hm.classList.remove("hidden");
-            mp.hitBannerUntil = performance.now() + 700;
-          }
-          if (mp.ws && mp.ws.readyState === WebSocket.OPEN) {
-            mp.ws.send(JSON.stringify({ type: "hit", targetId: rid, damage: 1 }));
+          if (remote.isBot) {
+            if (remote.hp <= 0) {
+              spawnRemoteExplosion(_mpScratch.rPos);
+              remote.crashed = true;
+              remote.respawnAt = performance.now() + 6000;
+              if (remote.model) remote.model.show = false;
+              if (remote.tagEl) remote.tagEl.classList.add("hidden");
+              if (hm) {
+                hm.textContent = `${remote.name} DEFEATED!`;
+                hm.classList.remove("hidden");
+                mp.hitBannerUntil = performance.now() + 1800;
+              }
+            } else if (hm) {
+              hm.textContent = `HIT! ${remote.name}`;
+              hm.classList.remove("hidden");
+              mp.hitBannerUntil = performance.now() + 700;
+            }
+          } else {
+            if (hm) {
+              hm.textContent = `HIT! ${remote.name}`;
+              hm.classList.remove("hidden");
+              mp.hitBannerUntil = performance.now() + 700;
+            }
+            if (mp.ws && mp.ws.readyState === WebSocket.OPEN) {
+              mp.ws.send(JSON.stringify({ type: "hit", targetId: rid, damage: 1 }));
+            }
           }
           mp.tracerCollection?.remove(t.pt);
           mp.tracers.splice(i, 1);
           break;
         }
+      }
+    } else if (t.fromBot && !state.crashed && state.position && nowMs > (mp.spawnGraceUntil || 0)) {
+      if (pointToSegmentDistance(state.position, _mpScratch.prevPos, t.pos) < 20) {
+        mp.hp = Math.max(0, mp.hp - 1);
+        const hm = _mpScratch.hitMarkerEl || (_mpScratch.hitMarkerEl = document.getElementById("hitMarker"));
+        if (hm) {
+          hm.textContent = `HIT BY ${t.botName || "BOT"} (${mp.hp}/${MAX_BULLET_HP})`;
+          hm.classList.remove("hidden");
+          mp.hitBannerUntil = performance.now() + 900;
+        }
+        if (mp.hp <= 0) {
+          const carto = Cesium.Cartographic.fromCartesian(state.position);
+          triggerCrash(state.speedMs, state.verticalSpeedMs, carto);
+          mp.hp = MAX_BULLET_HP;
+        }
+        mp.tracerCollection?.remove(t.pt);
+        mp.tracers.splice(i, 1);
+        continue;
       }
     }
   }
@@ -2318,10 +2360,10 @@ function updateMultiplayerAndGun(dt) {
   for (const [rid, remote] of Array.from(mp.remotes.entries())) {
     if (!remote.target || !remote.current) continue;
 
-    // Auto-remove ghost/offline players if no packet arrives for 5 seconds
-    if (nowMs - (remote.lastPacketAt || nowMs) > 5000) {
+    // Auto-remove ghost/offline players if no packet arrives for 5 seconds (skip AI bots)
+    if (!remote.isBot && nowMs - (remote.lastPacketAt || nowMs) > 5000) {
       removeRemotePlayer(rid);
-      mp.count = Math.max(1, mp.remotes.size + 1);
+      mp.count = Math.max(1, Array.from(mp.remotes.values()).filter((r) => !r.isBot).length + 1);
       updateSessionBadge();
       continue;
     }
@@ -2424,7 +2466,141 @@ function updateMultiplayerAndGun(dt) {
     }
   }
 
+  updateBots(dt);
   updateRemoteFlybySound(nearestFlybyDist, nearestFlybySpeed);
+}
+
+// Easy-mode AI fighter bots (3 friendly-paced targets that fly, turn gently, and fire bursts)
+let botsEnabled = false;
+const BOT_IDS = ["bot_1", "bot_2", "bot_3"];
+
+function spawnSingleBot(botId, index) {
+  if (!state.position || !viewer) return;
+  const myCarto = Cesium.Cartographic.fromCartesian(state.position);
+  const myLat = Cesium.Math.toDegrees(myCarto.latitude);
+  const myLon = Cesium.Math.toDegrees(myCarto.longitude);
+  const cosLat = Math.max(0.2, Math.cos(myLat * DEG2RAD));
+  const angle = (state.headingDeg + (index - 1) * 32) * DEG2RAD;
+  const distM = 700 + index * 190;
+  const dNorth = Math.cos(angle) * distM;
+  const dEast = Math.sin(angle) * distM;
+  const alt = Math.max(state.groundAlt + 180, myCarto.height + (index - 1) * 45);
+
+  const botState = {
+    lon: myLon + dEast / (111000 * cosLat),
+    lat: myLat + dNorth / 111000,
+    alt,
+    hdg: (state.headingDeg + 150 + index * 35) % 360,
+    pitch: 0,
+    roll: 0,
+    speed: 138 + index * 12,
+    crashed: false,
+    hp: MAX_BULLET_HP,
+  };
+
+  ensureRemotePlayer(botId, `BOT-${index + 1}`);
+  const entry = mp.remotes.get(botId);
+  if (entry) {
+    entry.isBot = true;
+    entry.botIndex = index;
+    entry.target = { ...botState };
+    entry.current = { ...botState };
+    entry.hp = MAX_BULLET_HP;
+    entry.crashed = false;
+    entry.respawnAt = 0;
+    entry.fireTimer = 2.2 + index * 1.1;
+    entry.lastPacketAt = performance.now();
+  }
+}
+
+function toggleBots() {
+  botsEnabled = !botsEnabled;
+  const btn = document.getElementById("botsBtn");
+  if (btn) btn.textContent = botsEnabled ? "BOTS: ON" : "BOTS: OFF";
+
+  if (botsEnabled) {
+    BOT_IDS.forEach((id, idx) => spawnSingleBot(id, idx));
+  } else {
+    BOT_IDS.forEach((id) => removeRemotePlayer(id));
+  }
+}
+
+function updateBots(dt) {
+  if (!botsEnabled || !state.position) return;
+  const nowMs = performance.now();
+  const myCarto = Cesium.Cartographic.fromCartesian(state.position);
+  const myLat = Cesium.Math.toDegrees(myCarto.latitude);
+  const myLon = Cesium.Math.toDegrees(myCarto.longitude);
+  const myAlt = myCarto.height;
+
+  for (let i = 0; i < BOT_IDS.length; i++) {
+    const id = BOT_IDS[i];
+    const bot = mp.remotes.get(id);
+    if (!bot || !bot.isBot) continue;
+
+    if (bot.crashed) {
+      if (bot.respawnAt && nowMs >= bot.respawnAt) {
+        spawnSingleBot(id, i);
+      }
+      continue;
+    }
+
+    const t = bot.target;
+    bot.lastPacketAt = nowMs;
+
+    const cosLat = Math.max(0.2, Math.cos(t.lat * DEG2RAD));
+    const dEast = (myLon - t.lon) * 111000 * cosLat;
+    const dNorth = (myLat - t.lat) * 111000;
+    const distM = Math.hypot(dEast, dNorth);
+    const bearingToMe = (Math.atan2(dEast, dNorth) * RAD2DEG + 360) % 360;
+
+    // Easy-mode steering: lazily circles around player if close, gently turns toward player if far
+    let desiredHdg = bearingToMe;
+    if (distM < 420) {
+      desiredHdg = (bearingToMe + (i % 2 === 0 ? 115 : -115) + 360) % 360;
+    }
+    const diff = shortestAngleDiffDeg(desiredHdg, t.hdg);
+    const turnRate = 24; // gentle easy-mode turn rate (deg/s)
+    t.hdg = (t.hdg + Cesium.Math.clamp(diff, -turnRate * dt, turnRate * dt) + 360) % 360;
+    t.roll = Cesium.Math.clamp(diff * 0.75, -36, 36);
+
+    const targetAlt = Math.max(state.groundAlt + 150, myAlt + (i - 1) * 40);
+    const altDiff = targetAlt - t.alt;
+    t.pitch = Cesium.Math.clamp(altDiff * 0.08, -14, 14);
+
+    // Move bot smoothly forward
+    const hRad = t.hdg * DEG2RAD;
+    const pRad = t.pitch * DEG2RAD;
+    const horiz = t.speed * Math.cos(pRad) * dt;
+    t.lat += (Math.cos(hRad) * horiz) / 111000;
+    t.lon += (Math.sin(hRad) * horiz) / (111000 * cosLat);
+    t.alt = Math.max(state.groundAlt + 110, t.alt + t.speed * Math.sin(pRad) * dt);
+
+    // Easy-mode gunfire: occasional inaccurate burst when roughly pointing near player
+    bot.fireTimer = (bot.fireTimer || 2.0) - dt;
+    if (!state.crashed && !state.paused && distM < 1400 && distM > 140 && Math.abs(diff) < 30 && bot.fireTimer <= 0) {
+      bot.fireTimer = 1.9 + Math.random() * 1.4;
+      const startPos = Cesium.Cartesian3.fromDegrees(t.lon, t.lat, t.alt);
+      const aimPos = Cesium.Cartesian3.clone(state.position);
+      // Generous easy-mode scatter so player can dodge easily
+      const dir = Cesium.Cartesian3.subtract(aimPos, startPos, new Cesium.Cartesian3());
+      Cesium.Cartesian3.normalize(dir, dir);
+      dir.x += (Math.random() - 0.5) * 0.14;
+      dir.y += (Math.random() - 0.5) * 0.14;
+      dir.z += (Math.random() - 0.5) * 0.1;
+      Cesium.Cartesian3.normalize(dir, dir);
+      const vel = Cesium.Cartesian3.multiplyByScalar(dir, 920, new Cesium.Cartesian3());
+      if (mp.tracerCollection) {
+        const pt = mp.tracerCollection.add({
+          position: Cesium.Cartesian3.clone(startPos),
+          pixelSize: 5,
+          color: Cesium.Color.fromCssColorString("#ff7733"),
+        });
+        mp.tracers.push({ pt, pos: startPos, vel, life: 1.8, isLocal: false, fromBot: true, botName: bot.name });
+      }
+      playRemoteGunSound(distM);
+    }
+  }
 }
 
 window.addEventListener("pagehide", () => {
