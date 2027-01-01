@@ -1,7 +1,7 @@
 # ✈️ flight Simulator
 
 A browser-based 3D fighter jet simulator built with **CesiumJS**, **HTML/CSS/JavaScript**, and a **FastAPI (Python)** backend. Fly over real-world global satellite imagery—including major Indian landmarks and any searched location on Earth—with **zero paid API keys required**.
-play game here: https://flight-simulator-ktuf.onrender.com
+                      play game here: https://flight-simulator-ktuf.onrender.com
 ---
 
 ## ✨ Features
