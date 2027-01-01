@@ -2263,7 +2263,9 @@ function updateMultiplayerAndGun(dt) {
           remote.hp = Math.max(0, (typeof remote.hp === "number" ? remote.hp : MAX_BULLET_HP) - 1);
           const hm = _mpScratch.hitMarkerEl || (_mpScratch.hitMarkerEl = document.getElementById("hitMarker"));
           if (remote.isBot) {
+            remote.target.hp = remote.hp;
             if (remote.hp <= 0) {
+              remote.target.crashed = true;
               spawnRemoteExplosion(_mpScratch.rPos);
               remote.crashed = true;
               remote.respawnAt = performance.now() + 6000;
@@ -2381,7 +2383,7 @@ function updateMultiplayerAndGun(dt) {
       remote.crashed = false;
       remote.hp = MAX_BULLET_HP;
     }
-    if (typeof remote.target.hp === "number") {
+    if (!remote.isBot && typeof remote.target.hp === "number") {
       remote.hp = remote.target.hp;
     }
 
