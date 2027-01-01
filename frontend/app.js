@@ -631,10 +631,10 @@ function showSearchStatus(text) {
   ui.searchResults.classList.remove("hidden");
 }
 
-// Official religious No-Fly Zones (Makkah & Madinah)
+// Official religious No-Fly Zones (Makkah & Madinah — 50 km radius)
 const NO_FLY_ZONES = [
-  { id: "makkah", name: "Makkah (Restricted No-Fly Zone)", lat: 21.4225, lon: 39.8262, radiusM: 15000, warnM: 21000 },
-  { id: "madinah", name: "Madinah (Restricted No-Fly Zone)", lat: 24.4672, lon: 39.6111, radiusM: 12000, warnM: 18000 },
+  { id: "makkah", name: "Makkah (Restricted No-Fly Zone)", lat: 21.4225, lon: 39.8262, radiusM: 50000, warnM: 58000 },
+  { id: "madinah", name: "Madinah (Restricted No-Fly Zone)", lat: 24.4672, lon: 39.6111, radiusM: 50000, warnM: 58000 },
 ];
 let activeNfzBanner = "";
 let nfzEntitiesAdded = false;
